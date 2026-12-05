@@ -1,0 +1,30 @@
+description: Brazilian two-letter state code to geographic region mapping.
+default: OUTROS
+values:
+  SP: SUDESTE
+  RJ: SUDESTE
+  MG: SUDESTE
+  ES: SUDESTE
+  PR: SUL
+  SC: SUL
+  RS: SUL
+  MT: CENTRO-OESTE
+  MS: CENTRO-OESTE
+  GO: CENTRO-OESTE
+  DF: CENTRO-OESTE
+  BA: NORDESTE
+  SE: NORDESTE
+  AL: NORDESTE
+  PE: NORDESTE
+  PB: NORDESTE
+  RN: NORDESTE
+  CE: NORDESTE
+  PI: NORDESTE
+  MA: NORDESTE
+  AM: NORTE
+  PA: NORTE
+  AC: NORTE
+  RO: NORTE
+  RR: NORTE
+  AP: NORTE
+  TO: NORTE

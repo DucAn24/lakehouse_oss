@@ -9,6 +9,15 @@
             "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_env.py\""
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_bash.py\""
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -18,6 +27,11 @@
           {
             "type": "command",
             "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/ruff_check.py\"",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/layout_check.py\"",
             "timeout": 30
           }
         ]

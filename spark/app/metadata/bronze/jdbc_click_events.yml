@@ -1,0 +1,34 @@
+table: jdbc_click_events
+description: >-
+  Example JDBC source, PERIOD load: each run reads one time window [start, end) of `column` and
+  replaces that window in bronze, so reruns and backfills are idempotent. Default window: the
+  `periods` complete `period` units before now (UTC), i.e. yesterday here; backfill with
+  `jdbc_to_bronze.py --table jdbc_click_events --start 2024-01-01 --end 2024-02-01`
+  (or the lakehouse_jdbc_ingestion DAG params). Set `enabled: true` to use it.
+enabled: false
+source:
+  jdbc:
+    connection: clickstream
+    query: >-
+      SELECT e.*, s.customer_id
+      FROM public.click_events e
+      JOIN public.click_sessions s ON s.session_id = e.session_id
+load:
+  mode: period
+  column: timestamp
+  period: day          # hour | day | week | month
+  periods: 1
+keys:
+  - event_id
+columns:
+  event_id: string
+  session_id: string
+  customer_id: string
+  timestamp: timestamp
+  event_type: string
+  product_id: string
+  qty: string
+  cart_size: string
+  payment: string
+  discount_pct: string
+  amount_usd: string

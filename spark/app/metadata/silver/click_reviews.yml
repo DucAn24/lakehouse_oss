@@ -1,0 +1,30 @@
+table: click_reviews
+domain: clickstream
+description: Cleaned clickstream product reviews with derived sentiment.
+source: click_reviews
+keys:
+  - review_id
+columns:
+  review_id:
+    cast: int
+  order_id:
+    cast: int
+  product_id:
+    cast: int
+  rating:
+    cast: int
+  review_text:
+    transform: trim
+  review_time:
+    transform: flexible_timestamp
+filter:
+  - "review_id IS NOT NULL"
+derived:
+  sentiment: >-
+    CASE WHEN rating >= 4 THEN 'POSITIVE'
+         WHEN rating = 3 THEN 'NEUTRAL'
+         ELSE 'NEGATIVE' END
+quality:
+  rules:
+    Valid Rating: "rating BETWEEN 1 AND 5"
+    Valid Sentiment: "sentiment IN ('POSITIVE', 'NEUTRAL', 'NEGATIVE')"

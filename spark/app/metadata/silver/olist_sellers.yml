@@ -1,0 +1,33 @@
+table: olist_sellers
+domain: olist
+description: Cleaned Olist sellers enriched with Brazilian geographic region and zip-code coordinates.
+source: olist_sellers
+keys:
+  - seller_id
+columns:
+  seller_id:
+    transform: trim
+  seller_zip_code_prefix:
+    transform: trim
+  seller_city:
+    transform: [trim, upper]
+  seller_state:
+    transform: [trim, upper]
+filter:
+  - "seller_id IS NOT NULL"
+enrich:
+  - custom_transform: common.enrichments.GeolocationEnrichment
+    sources: [olist_geolocation]
+    params:
+      zip_col: seller_zip_code_prefix
+      lat_col: seller_latitude
+      lng_col: seller_longitude
+derived:
+  seller_region:
+    from: seller_state
+    map_ref: brazil_regions
+quality:
+  rules:
+    Valid State Code: "seller_state RLIKE '^[A-Z]{2}$'"
+    Valid Latitude: "seller_latitude IS NULL OR seller_latitude BETWEEN -90 AND 90"
+    Valid Longitude: "seller_longitude IS NULL OR seller_longitude BETWEEN -180 AND 180"

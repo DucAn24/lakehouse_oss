@@ -1,0 +1,36 @@
+table: olist_customers
+domain: olist
+description: Cleaned Olist customers enriched with Brazilian geographic region and zip-code coordinates.
+source: olist_customers
+keys:
+  - customer_id
+columns:
+  customer_id:
+    transform: trim
+  customer_unique_id:
+    transform: trim
+  customer_zip_code_prefix:
+    transform: trim
+  customer_city:
+    transform: [trim, upper]
+  customer_state:
+    transform: [trim, upper]
+filter:
+  - "customer_id IS NOT NULL AND customer_id != ''"
+enrich:
+  - custom_transform: common.enrichments.GeolocationEnrichment
+    sources: [olist_geolocation]
+    params:
+      zip_col: customer_zip_code_prefix
+      lat_col: customer_latitude
+      lng_col: customer_longitude
+derived:
+  customer_region:
+    from: customer_state
+    map_ref: brazil_regions
+quality:
+  rules:
+    Valid State Code: "customer_state RLIKE '^[A-Z]{2}$'"
+    Valid Zip Code: "customer_zip_code_prefix RLIKE '^[0-9]{5}$'"
+    Valid Latitude: "customer_latitude IS NULL OR customer_latitude BETWEEN -90 AND 90"
+    Valid Longitude: "customer_longitude IS NULL OR customer_longitude BETWEEN -180 AND 180"

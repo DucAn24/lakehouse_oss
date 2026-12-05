@@ -1,0 +1,9 @@
+table: product_category_translation
+description: Raw Debezium CDC events for Portuguese-to-English product category names.
+source:
+  topic: olist.public.product_category_translation
+keys:
+  - product_category_name
+columns:
+  product_category_name: string
+  product_category_name_english: string

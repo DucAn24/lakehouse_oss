@@ -6,11 +6,12 @@ description: Run the project's lint, compose, layout and test checks before fini
 Run from the repo root and report each result faithfully:
 
 ```bash
-docker compose config -q
-ruff check api/ airflow/dags/ spark/app/ scripts/ catalog-api/
+docker compose --env-file .env.example config -q
+docker compose --env-file .env.example --profile apps config -q
+ruff check api/ airflow/dags/ spark/app/ scripts/ catalog-api/ tests/
 python scripts/check_spark_layout.py
 python scripts/check_dags.py
-find spark/app -name '*.py' -exec python -m py_compile {} +
+find spark/app catalog-api -name '*.py' -exec python -m py_compile {} +
 python -m pytest tests -x -q
 ```
 

@@ -1,0 +1,27 @@
+table: click_products
+domain: clickstream
+description: Cleaned clickstream product catalog with pricing and margin fields.
+source: click_products
+keys:
+  - product_id
+columns:
+  product_id:
+    cast: int
+  product_category:
+    from: category
+    transform: [trim, upper]
+  product_name:
+    from: name
+    transform: trim
+  price_usd:
+    cast: double
+  cost_usd:
+    cast: double
+  margin_usd:
+    cast: double
+filter:
+  - "product_id IS NOT NULL AND price_usd >= 0.0"
+quality:
+  rules:
+    Non-negative Price: "price_usd >= 0"
+    Non-negative Cost: "cost_usd >= 0"

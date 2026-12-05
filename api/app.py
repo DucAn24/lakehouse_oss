@@ -1,3 +1,4 @@
+import hmac
 import logging
 import os
 from datetime import datetime
@@ -8,7 +9,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
-from core import execute_sql_with_filters, get_sql_schema, execute_raw_query
+from core import (
+    execute_sql_with_filters,
+    get_sql_schema,
+    execute_raw_query,
+    get_dashboard_filters,
+    get_olist_dashboard,
+    get_clickstream_dashboard,
+)
 from core.chatbot import get_chatbot
 from config import get_available_sql_files, validate_sql_file_exists
 
@@ -25,7 +33,7 @@ _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 async def verify_api_key(api_key: str = Depends(_api_key_header)):
     """Validate the API key when API_KEY is set; skip when it is empty (dev mode)."""
-    if API_KEY and api_key != API_KEY:
+    if API_KEY and not hmac.compare_digest(api_key or "", API_KEY):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
@@ -43,7 +51,6 @@ app = FastAPI(
     title="Trino SQL API",
     description="API for SQL queries on Trino with MiMo AI Chatbot",
     version="2.0.0",
-    dependencies=[Depends(verify_api_key)],
 )
 
 app.add_middleware(
@@ -53,6 +60,11 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "X-API-Key"],
 )
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
@@ -79,10 +91,10 @@ class ChatSessionRequest(BaseModel):
 
 # SQL Editor endpoints
 class SqlExecuteRequest(BaseModel):
-    sql: str
-    limit: int = 100
+    sql: str = Field(min_length=1, max_length=10000)
+    limit: int = Field(default=100, ge=1, le=1000)
 
-@app.post("/sql/execute")
+@app.post("/sql/execute", dependencies=[Depends(verify_api_key)])
 async def execute_sql_direct(request: SqlExecuteRequest):
     """Execute raw SQL on Trino (SELECT only)."""
     try:
@@ -92,17 +104,92 @@ async def execute_sql_direct(request: SqlExecuteRequest):
         return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Query error: {str(e)}")
+    except Exception:
+        logger.exception("SQL execution failed")
+        raise HTTPException(status_code=500, detail="Query execution failed.")
+
+
+# Gold-layer BI Dashboard endpoints
+@app.get("/dashboard/filters", dependencies=[Depends(verify_api_key)])
+async def dashboard_filters():
+    """Return available Gold-layer dimension filter options and date bounds."""
+    try:
+        return get_dashboard_filters()
+    except Exception:
+        logger.exception("Dashboard filters query failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Gold layer tables are unavailable. Run lakehouse_etl_pipeline first.",
+        )
+
+
+@app.get("/dashboard/olist", dependencies=[Depends(verify_api_key)])
+async def dashboard_olist(
+    date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD"),
+    date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD"),
+    region: Optional[str] = Query(None, description="Customer region"),
+    category: Optional[str] = Query(None, description="English product category"),
+    status_category: Optional[str] = Query(None, description="Order status category"),
+):
+    """Aggregate Olist Marketplace star-schema metrics from lakehouse.gold.*."""
+    try:
+        start = time.time()
+        payload = get_olist_dashboard(
+            date_from=date_from,
+            date_to=date_to,
+            region=region,
+            category=category,
+            status_category=status_category,
+        )
+        payload["execution_time_ms"] = round((time.time() - start) * 1000)
+        return payload
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        logger.exception("Olist dashboard query failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Failed to query Olist Gold models. Ensure Trino is up and dbt Gold tables are built.",
+        )
+
+
+@app.get("/dashboard/clickstream", dependencies=[Depends(verify_api_key)])
+async def dashboard_clickstream(
+    date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD"),
+    date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD"),
+    country: Optional[str] = Query(None, description="Customer country"),
+    device: Optional[str] = Query(None, description="Device type"),
+    traffic_source: Optional[str] = Query(None, description="Traffic source"),
+):
+    """Aggregate Clickstream Storefront star-schema metrics from lakehouse.gold.*."""
+    try:
+        start = time.time()
+        payload = get_clickstream_dashboard(
+            date_from=date_from,
+            date_to=date_to,
+            country=country,
+            device=device,
+            traffic_source=traffic_source,
+        )
+        payload["execution_time_ms"] = round((time.time() - start) * 1000)
+        return payload
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        logger.exception("Clickstream dashboard query failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Failed to query Clickstream Gold models. Ensure Trino is up and dbt Gold tables are built.",
+        )
 
 
 
 # Dynamic endpoint
-@app.get("/api/v1/{sql_file_name}")
+@app.get("/api/v1/{sql_file_name}", dependencies=[Depends(verify_api_key)])
 async def get_data_universal(
     sql_file_name: str,
     request: Request,
-    limit: int = Query(50, le=10000, description="Limit results")
+    limit: int = Query(50, ge=1, le=1000, description="Limit results")
 ):
 
     if not validate_sql_file_exists(sql_file_name):
@@ -123,7 +210,7 @@ async def get_data_universal(
     }
 
 # Get schema information
-@app.get("/api/v1/{sql_file_name}/schema")
+@app.get("/api/v1/{sql_file_name}/schema", dependencies=[Depends(verify_api_key)])
 async def get_schema_endpoint(sql_file_name: str):
 
     if not validate_sql_file_exists(sql_file_name):
@@ -131,7 +218,7 @@ async def get_schema_endpoint(sql_file_name: str):
 
     return get_sql_schema(sql_file_name)
 
-@app.get("/apis")
+@app.get("/apis", dependencies=[Depends(verify_api_key)])
 async def list_apis():
     return {
         "endpoint": "/api/v1/{sql_file_name}",
@@ -150,7 +237,7 @@ async def list_apis():
     }
 
 # Chatbot endpoints
-@app.post("/chat", response_model=ChatResponse)
+@app.post("/chat", response_model=ChatResponse, dependencies=[Depends(verify_api_key)])
 async def chat_with_bot(request: ChatRequest):
     try:
         logger.info(f"Chat request received: {request.message[:50]}...")
@@ -179,7 +266,7 @@ async def chat_with_bot(request: ChatRequest):
         )
 
 
-@app.post("/chat/reset")
+@app.post("/chat/reset", dependencies=[Depends(verify_api_key)])
 async def reset_chat(request: ChatSessionRequest = ChatSessionRequest()):
     chatbot = get_chatbot()
     chatbot.reset(request.conversation_id)
@@ -190,7 +277,7 @@ async def reset_chat(request: ChatSessionRequest = ChatSessionRequest()):
     }
 
 
-@app.get("/chat/history")
+@app.get("/chat/history", dependencies=[Depends(verify_api_key)])
 async def get_chat_history(conversation_id: str = Query("default", min_length=1, max_length=128)):
     chatbot = get_chatbot()
     return {
@@ -200,7 +287,7 @@ async def get_chat_history(conversation_id: str = Query("default", min_length=1,
     }
 
 
-@app.get("/chat/suggestions")
+@app.get("/chat/suggestions", dependencies=[Depends(verify_api_key)])
 async def get_chat_suggestions():
     return {
         "suggestions": [

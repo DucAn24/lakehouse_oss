@@ -16,6 +16,7 @@ CONTAINER_APP_DIR = "/opt/spark/app"  # where spark/app is mounted in the airflo
 EXPECTED_DAGS = {
     "lakehouse_etl_pipeline",
     "lakehouse_bronze_ingestion",
+    "lakehouse_jdbc_ingestion",
     "lakehouse_bronze_to_silver",
     "lakehouse_silver_to_gold",
 }

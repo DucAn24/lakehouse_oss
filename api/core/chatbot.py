@@ -4,6 +4,7 @@ import os
 import re
 import time
 import traceback
+from collections import OrderedDict
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
@@ -38,8 +39,10 @@ logger.info(f"MIMO_API_KEY loaded: {'Yes' if MIMO_API_KEY else 'No'}")
 
 
 _SQL_BLOCK = re.compile(r"```sql.*?```", re.IGNORECASE | re.DOTALL)
+_TABLE_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MAX_QUERY_FAILURES = 3
 MAX_ROWS_TO_MODEL = 100
+MAX_CHAT_SESSIONS = 500
 
 # Per-request counter of failed queries, so a model stuck on a bad query stops instead of hitting the
 # recursion limit. A mutable dict: tool threads share it even when they get a copy of the context.
@@ -102,13 +105,16 @@ def describe_table(table_name: str) -> Dict[str, Any]:
     Args:
         table_name: Table name without schema prefix, e.g. 'fact_orders' or 'dim_customer'
     """
+    if not isinstance(table_name, str) or not _TABLE_IDENTIFIER.fullmatch(table_name.strip()):
+        return {"error": "Invalid table name."}
+    clean_name = table_name.strip()
     try:
-        result = execute_query(f"DESCRIBE lakehouse.gold.{table_name}")
+        result = execute_query(f"DESCRIBE lakehouse.gold.{clean_name}")
         columns = [
             {"column": row.get("Column", row.get("column", "")), "type": row.get("Type", row.get("type", ""))}
             for row in result["data"]
         ]
-        return {"table": f"lakehouse.gold.{table_name}", "columns": columns}
+        return {"table": f"lakehouse.gold.{clean_name}", "columns": columns}
     except Exception as e:
         return {"error": str(e)}
 
@@ -336,7 +342,7 @@ class DataChatbot:
 
         self.agent = create_react_agent(self.llm, self.tools)
 
-        self.chat_histories: Dict[str, List] = {}
+        self.chat_histories: OrderedDict[str, List] = OrderedDict()
         logger.info("DataChatbot initialized successfully")
 
     @staticmethod
@@ -377,6 +383,9 @@ class DataChatbot:
                 history = self.chat_histories.setdefault(conversation_key, [])
                 history.extend((HumanMessage(content=user_message), AIMessage(content=last_response)))
                 self.chat_histories[conversation_key] = history[-20:]
+                self.chat_histories.move_to_end(conversation_key)
+                while len(self.chat_histories) > MAX_CHAT_SESSIONS:
+                    self.chat_histories.popitem(last=False)
 
                 logger.info(f"Response: {str(last_response)[:100]}...")
                 return last_response, queries

@@ -18,6 +18,14 @@ export default function TableCard({ table }) {
         <div className="table-card-desc">{table.description}</div>
       )}
 
+      {table.matches?.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+          {table.matches.map((m, i) => (
+            <span key={i} className="col-test-badge" style={{ fontSize: '0.7rem' }}>{m}</span>
+          ))}
+        </div>
+      )}
+
       <div className="table-card-meta">
         <span>📊 {table.column_count ?? '?'} cols</span>
         {table.row_count !== null && table.row_count !== undefined && (

@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 DBT_MODELS_DIR = Path(os.getenv("DBT_MODELS_DIR", "/dbt/models"))
 TABLES_PY_PATH = Path(os.getenv("TABLES_PY_PATH", "/common/tables.py"))
+METADATA_DIR = Path(os.getenv("METADATA_DIR", "/metadata"))
 CACHE_TTL = int(os.getenv("METADATA_CACHE_TTL", "300"))
 ROW_COUNT_TTL = int(os.getenv("ROW_COUNT_CACHE_TTL", "3600"))
 TRINO_WORKERS = int(os.getenv("CATALOG_TRINO_WORKERS", "6"))
@@ -39,8 +40,34 @@ MONITORING_SCHEMA = f"{TRINO_CATALOG}.monitoring"
 _REF = re.compile(r"ref\(\s*['\"]([^'\"]+)['\"]\s*\)")
 
 # ---------------------------------------------------------------------------
-# Table registry parser (reads common/tables.py as data, not import)
+# Table registry parser (YAML metadata for bronze/silver + common/tables.py for gold)
 # ---------------------------------------------------------------------------
+
+
+def _resolve_metadata_dir() -> Path:
+    if METADATA_DIR.is_dir():
+        return METADATA_DIR
+    sibling = TABLES_PY_PATH.parent.parent / "metadata"
+    if sibling.is_dir():
+        return sibling
+    return METADATA_DIR
+
+
+def _load_yaml_layer(layer: str) -> Dict[str, Dict[str, Any]]:
+    """Load enabled YAML metadata files for a bronze or silver layer."""
+    layer_dir = _resolve_metadata_dir() / layer
+    if not layer_dir.is_dir():
+        return {}
+    specs: Dict[str, Dict[str, Any]] = {}
+    for path in sorted(layer_dir.glob("*.yml")):
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as e:
+            logger.warning("Failed to parse metadata %s: %s", path, e)
+            continue
+        if isinstance(data, dict) and data.get("enabled", True) is not False:
+            specs[str(data.get("table", path.stem))] = data
+    return specs
 
 
 def _registry_literals() -> Dict[str, Any]:
@@ -69,20 +96,71 @@ def _registry_literals() -> Dict[str, Any]:
 
 
 def _parse_table_registry() -> Dict[str, Dict[str, str]]:
-    """Layer -> table -> Iceberg identifier from common/tables.py, without importing Spark."""
+    """Layer -> table -> Iceberg identifier from YAML metadata (bronze/silver) and common/tables.py (gold)."""
     values = _registry_literals()
     layers: Dict[str, Dict[str, str]] = {"bronze": {}, "silver": {}, "gold": {}}
-    for layer, key in (("bronze", "_BRONZE_TOPICS"), ("silver", "_SILVER_TABLES"), ("gold", "_GOLD_TABLES")):
-        for name in values.get(key, []):
-            layers[layer][name] = iceberg.identifier(layer, name)
+
+    bronze_yaml = _load_yaml_layer("bronze")
+    for name in bronze_yaml or values.get("_BRONZE_TOPICS", []):
+        layers["bronze"][name] = iceberg.identifier("bronze", name)
+
+    silver_yaml = _load_yaml_layer("silver")
+    for name in silver_yaml or values.get("_SILVER_TABLES", []):
+        layers["silver"][name] = iceberg.identifier("silver", name)
+
+    for name in values.get("_GOLD_TABLES", []):
+        layers["gold"][name] = iceberg.identifier("gold", name)
+
     if not any(layers.values()):
-        logger.warning("No tables found in %s: has common/tables.py been refactored?", TABLES_PY_PATH)
+        logger.warning("No tables found in %s or %s", _resolve_metadata_dir(), TABLES_PY_PATH)
     return layers
 
 
+def _parse_bronze_topics() -> Dict[str, str]:
+    """Bronze table -> source id (Kafka topic or `<connection>.<table>` for JDBC) from metadata/bronze/*.yml."""
+    bronze_yaml = _load_yaml_layer("bronze")
+    if bronze_yaml:
+        result: Dict[str, str] = {}
+        for name, spec in bronze_yaml.items():
+            source = spec.get("source")
+            if not isinstance(source, dict):
+                continue
+            if source.get("topic"):
+                result[name] = str(source["topic"])
+            elif isinstance(source.get("jdbc"), dict):
+                jdbc = source["jdbc"]
+                conn = jdbc.get("connection")
+                if conn:
+                    table = jdbc.get("table")
+                    result[name] = f"{conn}.{table}" if table else f"{conn}.query.{name}"
+        return result
+    return {k: str(v) for k, v in _registry_literals().get("_BRONZE_TOPICS", {}).items()}
+
+
 def _parse_silver_keys() -> Dict[str, List[str]]:
-    """SILVER_KEYS from common/tables.py."""
+    """Silver table -> business primary keys from metadata/silver/*.yml."""
+    silver_yaml = _load_yaml_layer("silver")
+    if silver_yaml:
+        return {name: list(spec.get("keys", [])) for name, spec in silver_yaml.items()}
     return {k: list(v) for k, v in _registry_literals().get("SILVER_KEYS", {}).items()}
+
+
+def _parse_silver_sources() -> Dict[str, List[str]]:
+    """Silver table -> list of upstream bronze tables (primary source + lookups/custom_transforms)."""
+    result: Dict[str, List[str]] = {}
+    for name, spec in _load_yaml_layer("silver").items():
+        sources: List[str] = []
+        if isinstance(spec.get("source"), str):
+            sources.append(spec["source"])
+        for step in spec.get("enrich") or []:
+            if not isinstance(step, dict):
+                continue
+            if "lookup" in step and isinstance(step["lookup"], dict) and isinstance(step["lookup"].get("source"), str):
+                sources.append(step["lookup"]["source"])
+            elif isinstance(step.get("sources"), list):
+                sources.extend(str(s) for s in step["sources"])
+        result[name] = list(dict.fromkeys(sources))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -256,15 +334,23 @@ class MetadataStore:
 
     def _load_row_counts(self) -> None:
         try:
-            gold = [(f"gold/{t['name']}", t["name"]) for t in self._tables.get("gold", [])]
-            with ThreadPoolExecutor(max_workers=TRINO_WORKERS) as pool:
-                counts = list(pool.map(lambda kv: _row_count(GOLD_SCHEMA, kv[1]), gold))
-            self._row_counts = {key: n for (key, _), n in zip(gold, counts)}
+            # Only scan Trino for gold tables whose Iceberg snapshot summary did not provide total-records
+            gold = [
+                (f"gold/{t['name']}", t["name"])
+                for t in self._tables.get("gold", [])
+                if t.get("row_count") is None
+            ]
+            if gold:
+                with ThreadPoolExecutor(max_workers=TRINO_WORKERS) as pool:
+                    counts = list(pool.map(lambda kv: _row_count(GOLD_SCHEMA, kv[1]), gold))
+                for (key, _), n in zip(gold, counts):
+                    self._row_counts[key] = n
+                    if key in self._table_index and n is not None:
+                        self._table_index[key]["row_count"] = n
             self._counts_expires = time.monotonic() + ROW_COUNT_TTL
-            for key, n in self._row_counts.items():
-                if key in self._table_index:
-                    self._table_index[key]["row_count"] = n
-            self._stats["total_gold_rows"] = sum(n for n in self._row_counts.values() if n)
+            self._stats["total_gold_rows"] = sum(
+                t["row_count"] for t in self._tables.get("gold", []) if t.get("row_count")
+            )
         except Exception as e:
             logger.warning("Row count refresh failed: %s", e)
             self._counts_expires = time.monotonic() + 60
@@ -284,6 +370,8 @@ class MetadataStore:
             locations = list(pool.map(lambda j: iceberg.location(*j), jobs))
         columns_by_table = dict(zip(jobs, described))
         location_by_table = dict(zip(jobs, locations))
+        # _load() is already cached by iceberg.location() above, so reading snapshot total-records is instant
+        iceberg_counts = {j: iceberg.total_records(*j) for j in jobs}
 
         tables_by_layer: Dict[str, List[Dict[str, Any]]] = {}
         index: Dict[str, Dict[str, Any]] = {}
@@ -304,6 +392,8 @@ class MetadataStore:
 
                 dq_info = dq.get((layer, table_name))
                 dq_score = round(dq_info["passed"] / dq_info["total"] * 100) if dq_info and dq_info["total"] else None
+                meta_count = iceberg_counts.get((layer, table_name))
+                row_count = meta_count if meta_count is not None else self._row_counts.get(f"{layer}/{table_name}")
 
                 info: Dict[str, Any] = {
                     "name": table_name,
@@ -314,10 +404,10 @@ class MetadataStore:
                     "description": docs.table_desc.get(table_name, ""),
                     "columns": enriched_columns,
                     "column_count": len(enriched_columns),
-                    "row_count": self._row_counts.get(f"{layer}/{table_name}"),
+                    "row_count": row_count,
                     "dq_score": dq_score,
                     "dq_last_checked": dq_info["last_checked"] if dq_info else None,
-                    "primary_keys": silver_keys.get(table_name, []),
+                    "primary_keys": silver_keys.get(table_name, []) if layer == "silver" else [],
                 }
                 layer_tables.append(info)
                 index[f"{layer}/{table_name}"] = info
@@ -325,7 +415,7 @@ class MetadataStore:
 
         self._stats = {
             "total_tables": len(index),
-            "total_gold_rows": sum(n for n in self._row_counts.values() if n),
+            "total_gold_rows": sum(t["row_count"] for t in tables_by_layer.get("gold", []) if t.get("row_count")),
             "layers": {layer: len(tbls) for layer, tbls in tables_by_layer.items()},
         }
         self._tables = tables_by_layer

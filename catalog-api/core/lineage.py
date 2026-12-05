@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
-from core.metadata import _parse_table_registry
+from core.metadata import _parse_bronze_topics, _parse_silver_sources, _parse_table_registry
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,12 @@ CACHE_TTL = int(os.getenv("LINEAGE_CACHE_TTL", "300"))
 _SOURCE_DATABASES = {
     "olist": "Postgres (Olist)",
     "clickstream": "Postgres (Clickstream)",
+}
+
+# Bronze lookup tables joined directly by silver jobs (no 1:1 silver table of the same name)
+_BRONZE_TO_SILVER_LOOKUPS = {
+    "olist_geolocation": ("olist_customers", "olist_sellers"),
+    "product_category_translation": ("olist_products",),
 }
 
 
@@ -78,6 +84,8 @@ class LineageGraph:
 
     def _build(self) -> None:
         registry = _parse_table_registry()
+        bronze_topics = _parse_bronze_topics()
+        silver_sources = _parse_silver_sources()
         dbt_parents = _parse_dbt_models()
 
         nodes: Dict[str, Dict[str, Any]] = {}
@@ -99,45 +107,56 @@ class LineageGraph:
                 seen_edges.add(key)
                 edges.append({"source": source, "target": target})
 
-        # 1. Source nodes (Postgres databases)
+        # 1. Source nodes (Postgres databases) from Debezium topic prefixes ("olist.public.X")
         sources_seen: Set[str] = set()
-        for table_name, topic in registry.get("bronze", {}).items():
-            # topic format: "olist.public.olist_orders"
-            parts = topic.rstrip("/").split("/")[-1].split(".")
-            if len(parts) >= 2:
+        for table_name in registry.get("bronze", {}):
+            topic = bronze_topics.get(table_name, "")
+            parts = topic.split(".")
+            if len(parts) >= 2 and parts[0]:
                 db_name = parts[0]
                 if db_name not in sources_seen:
                     sources_seen.add(db_name)
                     add_node(f"source/{db_name}", _SOURCE_DATABASES.get(db_name, db_name), "source")
 
         # 2. Bronze nodes + source→bronze edges
-        for table_name, path in registry.get("bronze", {}).items():
+        for table_name in registry.get("bronze", {}):
             node_id = f"bronze/{table_name}"
             add_node(node_id, table_name, "bronze", table_name)
-            # Derive source from topic
-            topic_parts = path.split("/")
-            for part in topic_parts:
-                if "." in part:
-                    db_name = part.split(".")[0]
-                    if db_name in sources_seen:
-                        add_edge(f"source/{db_name}", node_id)
-                    break
+            topic = bronze_topics.get(table_name, "")
+            parts = topic.split(".")
+            if len(parts) >= 2 and parts[0] in sources_seen:
+                add_edge(f"source/{parts[0]}", node_id)
 
-        # 3. Silver nodes + bronze→silver edges
+        # 3. Silver nodes + bronze→silver edges (from YAML metadata when available)
         for table_name in registry.get("silver", {}):
             node_id = f"silver/{table_name}"
             add_node(node_id, table_name, "silver", table_name)
-            # Same-name bronze table feeds the silver table
-            bronze_id = f"bronze/{table_name}"
-            if bronze_id in nodes:
-                add_edge(bronze_id, node_id)
+            sources = silver_sources.get(table_name)
+            if sources:
+                for bronze_table in sources:
+                    bronze_id = f"bronze/{bronze_table}"
+                    if bronze_id in nodes:
+                        add_edge(bronze_id, node_id)
+            else:
+                bronze_id = f"bronze/{table_name}"
+                if bronze_id in nodes:
+                    add_edge(bronze_id, node_id)
 
-        # 4. Gold nodes + silver→gold edges (from dbt models)
+        if not silver_sources:
+            for bronze_table, silver_targets in _BRONZE_TO_SILVER_LOOKUPS.items():
+                bronze_id = f"bronze/{bronze_table}"
+                if bronze_id in nodes:
+                    for silver_table in silver_targets:
+                        silver_id = f"silver/{silver_table}"
+                        if silver_id in nodes:
+                            add_edge(bronze_id, silver_id)
+
+        # 4. Gold nodes first (so gold→gold ref()s resolve regardless of dict order)
+        for table_name in registry.get("gold", {}):
+            add_node(f"gold/{table_name}", table_name, "gold", table_name)
+
         for table_name in registry.get("gold", {}):
             node_id = f"gold/{table_name}"
-            add_node(node_id, table_name, "gold", table_name)
-
-            # dbt parents
             for parent in dbt_parents.get(table_name, []):
                 # Parents could be other gold models or silver sources
                 parent_gold = f"gold/{parent}"

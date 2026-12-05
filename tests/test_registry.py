@@ -16,12 +16,6 @@ JOBS = APP / "jobs"
 DBT = ROOT / "dbt"
 
 
-def job_file(layer: str, table: str) -> Path:
-    matches = [p for p in (JOBS / layer).rglob(f"{table}.py")]
-    assert len(matches) == 1, f"expected exactly one {layer} job named {table}.py, found {matches}"
-    return matches[0]
-
-
 def test_layers_and_counts():
     assert LAYERS == ("bronze", "silver", "gold")
     assert {layer: len(tables) for layer, tables in TABLES.items()} == {"bronze": 16, "silver": 14, "gold": 14}
@@ -70,20 +64,27 @@ def test_maintain_resolve_tables():
         _resolve_tables(None, "does_not_exist")
 
 
-def test_every_silver_table_has_one_job_with_entrypoint():
-    for table in TABLES["silver"]:
-        tree = ast.parse(job_file("silver", table).read_text(encoding="utf-8"))
-        funcs = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
-        assert "run" in funcs, f"silver/{table}: no run(spark)"
+def test_every_bronze_and_silver_table_has_metadata_yaml():
+    metadata_dir = APP / "metadata"
+    for layer in ("bronze", "silver"):
+        yaml_tables = {
+            p.stem
+            for p in (metadata_dir / layer).glob("*.yml")
+            if (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("enabled", True) is not False
+        }
+        assert yaml_tables == set(TABLES[layer]), f"{layer} enabled YAML files do not match TABLES[{layer!r}]"
+
+
+def test_generic_bronze_and_silver_runners_have_entrypoints():
+    for runner in (
+        JOBS / "bronze" / "kafka_to_bronze.py",
+        JOBS / "bronze" / "jdbc_to_bronze.py",
+        JOBS / "silver" / "run_silver.py",
+    ):
+        assert runner.is_file(), f"missing runner: {runner}"
+        tree = ast.parse(runner.read_text(encoding="utf-8"))
         guards = [n for n in tree.body if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)]
-        assert guards, f"silver/{table}: no __main__ entry point for spark-submit"
-
-
-def test_silver_jobs_write_their_registry_table():
-    """A job must write the table the registry (DQ, maintenance) uses."""
-    for table in TABLES["silver"]:
-        source = job_file("silver", table).read_text(encoding="utf-8")
-        assert f'table_id("silver", "{table}")' in source, f"silver/{table}: job does not write lakehouse.silver.{table}"
+        assert guards, f"{runner.name}: no __main__ entry point for spark-submit"
 
 
 def test_every_gold_table_is_a_dbt_model_in_the_catalog():

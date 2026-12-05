@@ -1,0 +1,41 @@
+table: olist_order_reviews
+domain: olist
+description: Cleaned Olist order reviews with sentiment bucket, comment flag and response time.
+source: olist_order_reviews
+keys:
+  - review_id
+  - order_id
+columns:
+  review_id:
+    transform: trim
+  order_id:
+    transform: trim
+  review_score:
+    cast: int
+  review_comment_title:
+    transform: trim
+  review_comment_message:
+    transform: trim
+  review_creation_date:
+    transform: cdc_timestamp
+  review_answer_timestamp:
+    transform: cdc_timestamp
+filter:
+  - "review_id IS NOT NULL AND order_id IS NOT NULL"
+derived:
+  review_rating: >-
+    CASE WHEN review_score >= 4 THEN 'POSITIVE'
+         WHEN review_score = 3 THEN 'NEUTRAL'
+         WHEN review_score <= 2 THEN 'NEGATIVE'
+         ELSE 'UNKNOWN' END
+  has_comment: >-
+    (review_comment_title IS NOT NULL AND trim(review_comment_title) != '')
+    OR (review_comment_message IS NOT NULL AND trim(review_comment_message) != '')
+  review_response_time_hours: >-
+    CASE WHEN review_answer_timestamp IS NOT NULL AND review_creation_date IS NOT NULL
+         THEN round((cast(review_answer_timestamp AS double) - cast(review_creation_date AS double)) / 3600.0, 2)
+         ELSE NULL END
+quality:
+  rules:
+    Valid Score: "review_score BETWEEN 1 AND 5"
+    Valid Rating: "review_rating IN ('POSITIVE', 'NEUTRAL', 'NEGATIVE', 'UNKNOWN')"

@@ -1,0 +1,26 @@
+table: click_sessions
+domain: clickstream
+description: Cleaned clickstream browsing sessions with device, traffic source and country.
+source: click_sessions
+keys:
+  - session_id
+columns:
+  session_id:
+    cast: int
+  customer_id:
+    cast: int
+  start_time:
+    transform: flexible_timestamp
+  device:
+    transform: [trim, upper]
+  source:
+    transform: [trim, upper]
+  country:
+    transform: [trim, upper]
+filter:
+  - "session_id IS NOT NULL"
+quality:
+  rules:
+    Has Start Time: "start_time IS NOT NULL"
+    Has Device: "device IS NOT NULL"
+    Has Source: "source IS NOT NULL"

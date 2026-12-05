@@ -1,10 +1,18 @@
 import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { catalogAPI } from '../api'
 
 export default function TableHistory({ layer, table }) {
+  const navigate = useNavigate()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+
+  const openTimeTravel = (snapshotId) => {
+    const fqTable = data?.table || `lakehouse.${layer}.${table}`
+    const query = `SELECT * FROM ${fqTable} FOR VERSION AS OF ${snapshotId} LIMIT 50`
+    navigate(`/sql?sql=${encodeURIComponent(query)}`)
+  }
 
   useEffect(() => {
     setLoading(true)
@@ -39,6 +47,7 @@ export default function TableHistory({ layer, table }) {
           <tr>
             <th>Made Current At</th>
             <th>Snapshot ID</th>
+            <th>Time Travel</th>
           </tr>
         </thead>
         <tbody>
@@ -46,6 +55,15 @@ export default function TableHistory({ layer, table }) {
             <tr key={i}>
               <td>{entry.made_current_at?.replace('T', ' ').slice(0, 19)}</td>
               <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>{entry.snapshot_id}</td>
+              <td>
+                <button
+                  className="copy-btn"
+                  onClick={() => openTimeTravel(entry.snapshot_id)}
+                  title="Open time-travel query in SQL Editor"
+                >
+                  ⏱ Query
+                </button>
+              </td>
             </tr>
           ))}
         </tbody>

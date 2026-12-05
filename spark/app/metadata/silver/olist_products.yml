@@ -1,0 +1,54 @@
+table: olist_products
+domain: olist
+description: Cleaned Olist products with English category translation and computed volume.
+source: olist_products
+keys:
+  - product_id
+columns:
+  product_id:
+    transform: trim
+  product_category_name:
+    transform: trim
+  product_name_length:
+    cast: int
+  product_description_length:
+    cast: int
+  product_photos_qty:
+    cast: int
+  product_weight_g:
+    cast: int
+  product_length_cm:
+    cast: int
+  product_height_cm:
+    cast: int
+  product_width_cm:
+    cast: int
+filter:
+  - "product_id IS NOT NULL"
+enrich:
+  - lookup:
+      source: product_category_translation
+      keys: [product_category_name]
+      broadcast: true
+      join_on:
+        product_category_name: cat_name
+      columns:
+        cat_name:
+          from: product_category_name
+          transform: trim
+        product_category_name_english:
+          transform: trim
+derived:
+  product_category_name_english: "coalesce(product_category_name_english, product_category_name)"
+  product_volume_cm3: >-
+    CASE
+      WHEN product_length_cm IS NOT NULL
+       AND product_height_cm IS NOT NULL
+       AND product_width_cm IS NOT NULL
+      THEN product_length_cm * product_height_cm * product_width_cm
+      ELSE NULL
+    END
+quality:
+  rules:
+    Positive Weight: "product_weight_g IS NULL OR product_weight_g > 0"
+    Positive Volume: "product_volume_cm3 IS NULL OR product_volume_cm3 > 0"

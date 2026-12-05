@@ -31,6 +31,7 @@ def test_expected_dags_exist(bag):
     assert {
         "lakehouse_etl_pipeline",
         "lakehouse_bronze_ingestion",
+        "lakehouse_jdbc_ingestion",
         "lakehouse_bronze_to_silver",
         "lakehouse_silver_to_gold",
     } <= set(bag.dag_ids)
@@ -53,12 +54,13 @@ def test_every_spark_task_submits_an_existing_job(bag):
 def test_every_silver_table_has_a_task(bag):
     from common.tables import TABLES
 
-    submitted = {
-        Path(task.application).stem
-        for dag in bag.dags.values()
-        for task in dag.tasks
-        if getattr(task, "application", None)
-    }
+    submitted = set()
+    for dag in bag.dags.values():
+        for task in dag.tasks:
+            app = getattr(task, "application", None) or ""
+            args = getattr(task, "application_args", None) or []
+            if app.endswith("/run_silver.py") and "--table" in args:
+                submitted.add(args[args.index("--table") + 1])
     missing = set(TABLES["silver"]) - submitted
     assert not missing, f"silver tables without a DAG task: {sorted(missing)}"
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import urllib.parse
 import urllib.request
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,10 @@ def post_alert(text: str, webhook_url: str | None = None) -> bool:
     """POST ``{"text": ...}`` to the webhook. Returns True when delivered, never raises."""
     url = webhook_url if webhook_url is not None else os.environ.get("ALERT_WEBHOOK_URL", "")
     if not url:
+        return False
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        logger.warning("Ignoring invalid ALERT_WEBHOOK_URL scheme")
         return False
     try:
         request = urllib.request.Request(

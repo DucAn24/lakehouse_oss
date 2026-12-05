@@ -86,3 +86,106 @@ def test_record_metric_never_raises(spark, monkeypatch):
     # a table in a catalog that does not exist cannot be written; the failure must be swallowed
     monkeypatch.setattr(metrics, "METRICS_TABLE", "no_such_catalog.monitoring.pipeline_metrics")
     record_metric(spark, "gold", "t", 1, 0.1)
+
+
+# ---- OOP column & DataFrame transforms ---------------------------------------------------
+def test_transform_registries_match_metadata_constants():
+    from common.metadata import DF_TRANSFORM_NAMES, TRANSFORM_NAMES
+    from common.transforms import COLUMN_TRANSFORMS, DATAFRAME_TRANSFORMS, ColumnTransform, DataFrameTransform
+
+    assert set(COLUMN_TRANSFORMS) == set(TRANSFORM_NAMES)
+    assert set(DATAFRAME_TRANSFORMS) == set(DF_TRANSFORM_NAMES)
+    assert all(isinstance(t, ColumnTransform) for t in COLUMN_TRANSFORMS.values())
+    assert all(issubclass(cls, DataFrameTransform) for cls in DATAFRAME_TRANSFORMS.values())
+
+
+def test_oop_column_transforms(spark):
+    from common.transforms import COLUMN_TRANSFORMS
+
+    df = spark.createDataFrame(
+        [("  hello   world  ", "   ", "ZIP-01001-99", "alice@example.com")],
+        "text string, blank string, zip string, email string",
+    )
+    out = df.select(
+        COLUMN_TRANSFORMS["collapse_whitespace"].apply(col("text")).alias("collapsed"),
+        COLUMN_TRANSFORMS["initcap"].apply(COLUMN_TRANSFORMS["collapse_whitespace"].apply(col("text"))).alias("titled"),
+        COLUMN_TRANSFORMS["null_if_blank"].apply(col("blank")).alias("nulled"),
+        COLUMN_TRANSFORMS["digits_only"].apply(col("zip")).alias("digits"),
+        COLUMN_TRANSFORMS["sha256"].apply(col("email")).alias("hashed"),
+    ).first()
+    assert out.collapsed == "hello world"
+    assert out.titled == "Hello World"
+    assert out.nulled is None
+    assert out.digits == "0100199"
+    assert len(out.hashed) == 64
+
+
+def test_oop_dedup_and_pipeline_transforms(spark):
+    from common.transforms import (
+        ClipRangeTransform,
+        DedupTransform,
+        DropColumnsTransform,
+        DropNullsTransform,
+        FillNullsTransform,
+        FilterTransform,
+        RenameColumnsTransform,
+        TransformPipeline,
+        build_df_transform,
+    )
+
+    df = spark.createDataFrame(
+        [
+            ("a", 1, 10.0, None, "drop_me"),
+            ("a", 2, 150.0, "vip", "drop_me"),
+            ("b", 1, -5.0, None, "drop_me"),
+            (None, 3, 20.0, "std", "drop_me"),
+        ],
+        "id string, ver int, score double, tier string, tmp string",
+    )
+    pipeline = (
+        TransformPipeline()
+        .add(DropNullsTransform(["id"]))
+        .add(DedupTransform(keys=["id"], order_by=["ver"], descending=True))
+        .add(FillNullsTransform({"tier": "STANDARD"}))
+        .add(ClipRangeTransform("score", min_value=0.0, max_value=100.0))
+        .add(RenameColumnsTransform({"tier": "customer_tier"}))
+        .add(DropColumnsTransform(["tmp"]))
+        .add(FilterTransform("score >= 0"))
+    )
+    res = {r.id: r for r in pipeline.apply(spark, df).collect()}
+    assert set(res) == {"a", "b"}
+    assert (res["a"].ver, res["a"].score, res["a"].customer_tier) == (2, 100.0, "vip")
+    assert (res["b"].ver, res["b"].score, res["b"].customer_tier) == (1, 0.0, "STANDARD")
+    assert "tmp" not in pipeline.apply(spark, df).columns
+
+    # AggregateTransform via factory
+    agg = build_df_transform("aggregate", group_by=["customer_tier"], aggs={"cnt": "count(*)", "sum_score": "sum(score)"})
+    agg_rows = {r.customer_tier: (r.cnt, r.sum_score) for r in agg.apply(spark, pipeline.apply(spark, df)).collect()}
+    assert agg_rows == {"vip": (1, 100.0), "STANDARD": (1, 0.0)}
+
+
+def test_oop_merge_and_union_transforms(spark, monkeypatch, tmp_table):
+    from common.catalog import create_or_replace
+    from common.tables import TABLES
+    from common.transforms import MergeTransform, UnionTransform
+
+    lookup_tbl = f"{tmp_table}_lkp"
+    extra_tbl = f"{tmp_table}_extra"
+    create_or_replace(spark.createDataFrame([("p1", "Beauty"), ("p2", "Tech")], "pid string, cat string"), lookup_tbl)
+    create_or_replace(spark.createDataFrame([("p2", 20), ("p3", 30)], "product_id string, qty int"), extra_tbl)
+    monkeypatch.setitem(TABLES["silver"], "unit_lkp", lookup_tbl)
+    monkeypatch.setitem(TABLES["silver"], "unit_extra", extra_tbl)
+
+    base = spark.createDataFrame([("p1", 10), ("p2", 20)], "product_id string, qty int")
+    merged = MergeTransform(
+        source="unit_lkp",
+        layer="silver",
+        join_on={"product_id": "pid"},
+        select_cols=["cat"],
+        broadcast_right=True,
+    ).apply(spark, base)
+    assert {r.product_id: r.cat for r in merged.collect()} == {"p1": "Beauty", "p2": "Tech"}
+    assert "pid" not in merged.columns
+
+    unioned = UnionTransform(source="unit_extra", layer="silver", dedup_keys=["product_id"]).apply(spark, base)
+    assert {r.product_id: r.qty for r in unioned.collect()} == {"p1": 10, "p2": 20, "p3": 30}

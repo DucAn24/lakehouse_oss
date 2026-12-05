@@ -11,25 +11,16 @@ Tests share one pipeline run (module-scoped fixtures) and are ordered by layer.
 
 from __future__ import annotations
 
-import importlib
-from pathlib import Path
-
 import pytest
 from pyspark.sql.functions import col
 
 from bronze_fixtures import BRONZE
 from common.catalog import create_or_replace
+from common.engine import run_silver
+from common.metadata import SILVER_METADATA_COLUMNS
 from common.quality import CHECKS, run_quality_checks
 from common.tables import METRICS_TABLE, SILVER_KEYS, TABLES, table_id
 from common.writers import snapshot_ids
-
-JOBS = Path(__file__).resolve().parents[1] / "spark" / "app" / "jobs"
-
-
-def _module(layer: str, table: str):
-    (path,) = list((JOBS / layer).rglob(f"{table}.py"))
-    dotted = ".".join(path.relative_to(JOBS.parent).with_suffix("").parts)
-    return importlib.import_module(dotted)
 
 
 def _seed_bronze(spark):
@@ -50,7 +41,7 @@ def lake(spark):
         return spark.table(table_id(layer, table))
 
     for table in TABLES["silver"]:
-        _module("silver", table).run(spark)
+        run_silver(spark, table, batch_id="e2e-test-run")
     assert run_quality_checks(spark, "silver", CHECKS["silver"]()), "silver quality gate failed"
     return read
 
@@ -95,13 +86,13 @@ def test_dbt_records_metrics_for_every_gold_model(spark, gold):
 
 def test_jobs_are_idempotent(spark, lake):
     before = lake("silver", "olist_orders").count()
-    _module("silver", "olist_orders").run(spark)
+    run_silver(spark, "olist_orders", batch_id="e2e-test-run-2")
     assert lake("silver", "olist_orders").count() == before
 
 
 def test_silver_rerun_is_an_incremental_noop(spark, lake):
     stamps = {r.order_id: r.processed_at for r in lake("silver", "olist_orders").collect()}
-    _module("silver", "olist_orders").run(spark)
+    run_silver(spark, "olist_orders", batch_id="e2e-test-run-3")
     assert {r.order_id: r.processed_at for r in lake("silver", "olist_orders").collect()} == stamps
     last = (
         spark.table(METRICS_TABLE)
@@ -110,6 +101,19 @@ def test_silver_rerun_is_an_incremental_noop(spark, lake):
         .first()
     )
     assert (last.write_mode, last.rows_inserted, last.rows_updated, last.rows_deleted) == ("merge", 0, 0, 0)
+
+
+def test_every_silver_table_has_standard_metadata_columns(lake):
+    for table in TABLES["silver"]:
+        df = lake("silver", table)
+        for col_name in SILVER_METADATA_COLUMNS:
+            assert col_name in df.columns, f"silver.{table} missing metadata column {col_name}"
+        sample = df.first()
+        assert sample["_source_table"] == table
+        assert sample["_cdc_op"] in ("c", "r", "u")
+        assert sample["_cdc_ts_ms"] > 0
+        assert sample["_record_hash"] is not None
+        assert sample["_batch_id"] == "e2e-test-run"
 
 
 def test_silver_tables_are_iceberg_v2_and_keys_match_dq(spark, lake):

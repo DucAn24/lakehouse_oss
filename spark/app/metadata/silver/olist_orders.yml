@@ -1,0 +1,60 @@
+table: olist_orders
+domain: olist
+description: Cleaned Olist orders with parsed timestamps and delivery SLA metrics.
+source: olist_orders
+keys:
+  - order_id
+columns:
+  order_id:
+    transform: trim
+  customer_id:
+    transform: trim
+  order_status:
+    transform: [trim, upper]
+  order_purchase_timestamp:
+    transform: cdc_timestamp
+  order_approved_at:
+    transform: cdc_timestamp
+  order_delivered_carrier_date:
+    transform: cdc_timestamp
+  order_delivered_customer_date:
+    transform: cdc_timestamp
+  order_estimated_delivery_date:
+    transform: cdc_timestamp
+filter:
+  - "order_id IS NOT NULL"
+derived:
+  order_year: "year(order_purchase_timestamp)"
+  order_month: "month(order_purchase_timestamp)"
+  order_day: "dayofmonth(order_purchase_timestamp)"
+  order_hour: "hour(order_purchase_timestamp)"
+  approval_delay_days: >-
+    CASE WHEN order_approved_at IS NOT NULL
+         THEN datediff(order_approved_at, order_purchase_timestamp)
+         ELSE NULL END
+  actual_delivery_days: >-
+    CASE WHEN order_delivered_customer_date IS NOT NULL
+         THEN datediff(order_delivered_customer_date, order_purchase_timestamp)
+         ELSE NULL END
+  estimated_delivery_days: >-
+    CASE WHEN order_estimated_delivery_date IS NOT NULL
+         THEN datediff(order_estimated_delivery_date, order_purchase_timestamp)
+         ELSE NULL END
+  delivery_delay_days: >-
+    CASE WHEN order_delivered_customer_date IS NOT NULL
+          AND order_estimated_delivery_date IS NOT NULL
+         THEN datediff(order_delivered_customer_date, order_estimated_delivery_date)
+         ELSE NULL END
+  is_delivered_late: >-
+    CASE WHEN delivery_delay_days > 0 THEN true
+         WHEN delivery_delay_days <= 0 THEN false
+         ELSE NULL END
+  is_delivered: "order_status = 'DELIVERED'"
+quality:
+  rules:
+    Valid Status: >-
+      order_status IN ('DELIVERED', 'SHIPPED', 'CANCELED', 'UNAVAILABLE',
+                       'INVOICED', 'PROCESSING', 'CREATED', 'APPROVED')
+    Purchase Before Delivery: >-
+      order_delivered_customer_date IS NULL
+      OR order_purchase_timestamp <= order_delivered_customer_date

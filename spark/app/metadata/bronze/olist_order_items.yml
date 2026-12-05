@@ -1,0 +1,15 @@
+table: olist_order_items
+description: Raw Debezium CDC events for Olist order line items.
+source:
+  topic: olist.public.olist_order_items
+keys:
+  - order_id
+  - order_item_id
+columns:
+  order_id: string
+  order_item_id: string
+  product_id: string
+  seller_id: string
+  shipping_limit_date: string
+  price: string
+  freight_value: string
