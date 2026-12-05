@@ -35,7 +35,7 @@ def connect() -> duckdb.DuckDBPyConnection:
     con.execute(
         f"""
         CREATE SECRET lake (
-            TYPE s3, KEY_ID '{env('S3_ACCESS_KEY', 'admin')}', SECRET '{env('S3_SECRET_KEY', 'password123')}',
+            TYPE s3, KEY_ID '{env('S3_ACCESS_KEY', 'admin')}', SECRET '{env('S3_SECRET_KEY', '')}',
             ENDPOINT '{s3.netloc}', URL_STYLE 'path', USE_SSL {str(s3.scheme == 'https').lower()},
             REGION '{env('AWS_REGION', 'us-east-1')}'
         )
@@ -45,7 +45,7 @@ def connect() -> duckdb.DuckDBPyConnection:
         f"""
         CREATE SECRET polaris (
             TYPE iceberg,
-            CLIENT_ID '{env('POLARIS_ROOT_CLIENT_ID', 'root')}', CLIENT_SECRET '{env('POLARIS_ROOT_CLIENT_SECRET', 's3cr3t')}',
+            CLIENT_ID '{env('POLARIS_ROOT_CLIENT_ID', 'root')}', CLIENT_SECRET '{env('POLARIS_ROOT_CLIENT_SECRET', '')}',
             OAUTH2_SERVER_URI '{polaris}/v1/oauth/tokens', OAUTH2_SCOPE 'PRINCIPAL_ROLE:ALL'
         )
         """

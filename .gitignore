@@ -1,4 +1,9 @@
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+airflow/config/airflow.cfg
 __pycache__/
 *.py[cod]
 dataset/

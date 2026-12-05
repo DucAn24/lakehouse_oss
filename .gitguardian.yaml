@@ -1,0 +1,8 @@
+version: 2
+
+secret:
+  # Ignore ephemeral test fixtures and placeholder templates; all app and infra code remains scanned.
+  ignored_paths:
+    - "tests/**"
+    - ".env.example"
+    - "**/package-lock.json"

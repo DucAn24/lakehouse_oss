@@ -38,9 +38,8 @@ RUN echo pass > /tmp/noop.py && \
     done && \
     rm -f /tmp/noop.py
 
-# Copy Airflow dags and config
+# Copy Airflow dags (configuration is supplied via AIRFLOW__* env vars in docker-compose.yml)
 COPY airflow/dags /opt/airflow/dags
-COPY airflow/config /opt/airflow/config
 
 # Copy Spark app code so spark-submit can find the python scripts locally before submitting
 COPY spark/app /opt/spark/app

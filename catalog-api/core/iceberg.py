@@ -39,7 +39,7 @@ def _get_catalog() -> Catalog:
                     "type": "rest",
                     "uri": os.getenv("POLARIS_URI", "http://polaris:8181/api/catalog"),
                     "warehouse": CATALOG_NAME,
-                    "credential": f"{os.getenv('POLARIS_CLIENT_ID', 'root')}:{os.getenv('POLARIS_CLIENT_SECRET', 's3cr3t')}",
+                    "credential": f"{os.getenv('POLARIS_CLIENT_ID', 'root')}:{os.getenv('POLARIS_CLIENT_SECRET', '')}",
                     "scope": "PRINCIPAL_ROLE:ALL",
                     # PyIceberg asks for vended credentials by default, which Polaris rejects for this
                     # catalog (stsUnavailable); an empty header means no delegation
@@ -47,7 +47,7 @@ def _get_catalog() -> Catalog:
                     # S3 with this service's own keys (Polaris vends no credentials)
                     "s3.endpoint": os.getenv("S3_ENDPOINT", "http://s3:8333"),
                     "s3.access-key-id": os.getenv("AWS_ACCESS_KEY_ID", "admin"),
-                    "s3.secret-access-key": os.getenv("AWS_SECRET_ACCESS_KEY", "password123"),
+                    "s3.secret-access-key": os.getenv("AWS_SECRET_ACCESS_KEY", ""),
                     "s3.region": os.getenv("AWS_REGION", "us-east-1"),
                 },
             )
