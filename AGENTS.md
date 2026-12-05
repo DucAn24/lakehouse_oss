@@ -14,6 +14,11 @@ Docker Compose lakehouse: Postgres CDC (Debezium/Kafka) and Olist/clickstream da
 ## Working conventions
 
 - **Code is bind-mounted** (`spark/app`, `airflow/dags`, `dbt/`, `api/`, `catalog-api/`): edits apply without rebuild. Only Dockerfile / `requirements.txt` / `portal/` changes need `docker compose build <svc>` (or `docker compose --profile apps build portal`).
+- **Git workflow**:
+  - Never work or commit directly on `dev` or `master`. Before starting any new feature, bugfix, or task, always create a new branch from up-to-date `dev` (`git checkout -b <type>/<short-kebab-description>`).
+  - Use branch prefixes matching the work: `feat/`, `fix/`, `refactor/`, `perf/`, `docs/`, `chore/`, `test/`.
+  - Write Conventional Commits (`feat: ...`, `fix: ...`, `refactor: ...`, `perf: ...`, `docs: ...`, `chore: ...`, `test: ...`) and keep changes scoped to the task.
+  - Never force-push to `dev` or `master`; verify changes and open a PR targeting `dev`.
 - Secrets live in `.env` (gitignored); `.env.example` must keep placeholders (`MIMO_API_KEY=YOUR_MIMO_API_KEY`). Debezium `connectors/*.json` template `${POSTGRES_USER/PASSWORD/DB}` via `register-connectors.sh`.
 - Ops scripts are in root `scripts/`: `seed-data.ps1` (reads `POSTGRES_USER/DB` from `.env`), `register-connectors.ps1`. Postgres seed SQL: `postgres/sql/`.
 
