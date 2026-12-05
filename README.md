@@ -294,10 +294,10 @@ A modern single-page web portal running on port `3002` under the `apps` profile 
 | **Polaris (Iceberg REST)** | [localhost:8181](http://localhost:8181/api/catalog/v1/config?warehouse=lakehouse) | `8181` | Iceberg catalog `lakehouse` for every engine (health: `:8182/q/health`) | `root` / `POLARIS_ROOT_CLIENT_SECRET` |
 | **Kafka Connect API** | [localhost:8083](http://localhost:8083) | `8083` | Debezium CDC connectors manager | — |
 | **SeaweedFS Admin UI** | [localhost:23646](http://localhost:23646) | `23646` | S3 bucket & object browser, cluster status | — |
-| **SeaweedFS S3 API** | `localhost:8333` | `8333` | S3 object storage (service `s3`) | `admin` / `password123` |
-| **PostgreSQL** | `localhost:5432` | `5432` | OLTP source database (`orders`) | `postgres` / `123456` |
+| **SeaweedFS S3 API** | `localhost:8333` | `8333` | S3 object storage (service `s3`) | `S3_ACCESS_KEY` / `S3_SECRET_KEY` |
+| **PostgreSQL** | `localhost:5432` | `5432` | OLTP source database (`orders`) | `POSTGRES_USER` / `POSTGRES_PASSWORD` |
 | **Apache Kafka** | `localhost:29092` | `9092` | KRaft distributed event broker | — |
-| **Grafana** *(apps)* | [localhost:3001](http://localhost:3001) | `3000` | Pre-provisioned dashboards & alerts | `admin` / `admin` |
+| **Grafana** *(apps)* | [localhost:3001](http://localhost:3001) | `3000` | Pre-provisioned dashboards & alerts | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` |
 | **Lakehouse Portal** *(apps)* | [localhost:3002](http://localhost:3002) | `80` | Gold BI dashboards, data catalog, lineage, SQL Editor & LakeBot | — |
 | **Catalog API** *(apps)* | [localhost:8087](http://localhost:8087) | `8000` | Metadata catalog, lineage & search API | — |
 | **Kafka UI** *(apps)* | [localhost:8085](http://localhost:8085) | `8080` | Topic message & consumer inspector | — |

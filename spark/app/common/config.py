@@ -4,7 +4,7 @@ import logging
 from pyspark.sql import SparkSession
 
 S3_ACCESS_KEY = os.environ.get("AWS_ACCESS_KEY_ID", "admin")
-S3_SECRET_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "password123")
+S3_SECRET_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
 S3_ENDPOINT = os.environ.get("S3_ENDPOINT", "http://s3:8333")
 S3_REGION = os.environ.get("AWS_REGION", "us-east-1")
 KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BROKER", "kafka:9092")
@@ -48,7 +48,7 @@ def iceberg_catalog_conf() -> dict[str, str]:
             f"{prefix}.type": "rest",
             f"{prefix}.uri": env.get("POLARIS_URI", "http://polaris:8181/api/catalog"),
             f"{prefix}.warehouse": CATALOG,
-            f"{prefix}.credential": f"{env.get('POLARIS_CLIENT_ID', 'root')}:{env.get('POLARIS_CLIENT_SECRET', 's3cr3t')}",
+            f"{prefix}.credential": f"{env.get('POLARIS_CLIENT_ID', 'root')}:{env.get('POLARIS_CLIENT_SECRET', '')}",
             f"{prefix}.scope": "PRINCIPAL_ROLE:ALL",
             f"{prefix}.token-refresh-enabled": "true",
             f"{prefix}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",

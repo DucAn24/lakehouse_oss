@@ -69,12 +69,12 @@ SPARK_CONF = {
 # ---------------------------------------------------------------------------
 SPARK_ENV_VARS = {
     "AWS_ACCESS_KEY_ID": os.environ.get("AWS_ACCESS_KEY_ID", "admin"),
-    "AWS_SECRET_ACCESS_KEY": os.environ.get("AWS_SECRET_ACCESS_KEY", "password123"),
+    "AWS_SECRET_ACCESS_KEY": os.environ.get("AWS_SECRET_ACCESS_KEY", ""),
     "S3_ENDPOINT": os.environ.get("S3_ENDPOINT", "http://s3:8333"),
     "AWS_REGION": os.environ.get("AWS_REGION", "us-east-1"),
     "POLARIS_URI": os.environ.get("POLARIS_URI", "http://polaris:8181/api/catalog"),
     "POLARIS_CLIENT_ID": os.environ.get("POLARIS_CLIENT_ID", "root"),
-    "POLARIS_CLIENT_SECRET": os.environ.get("POLARIS_CLIENT_SECRET", "s3cr3t"),
+    "POLARIS_CLIENT_SECRET": os.environ.get("POLARIS_CLIENT_SECRET", ""),
     "ICEBERG_CATALOG": os.environ.get("ICEBERG_CATALOG", "lakehouse"),
     "TRINO_HOST": os.environ.get("TRINO_HOST", "trino"),
     "TRINO_PORT": os.environ.get("TRINO_PORT", "8080"),
