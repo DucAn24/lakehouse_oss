@@ -5,20 +5,8 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
-# Load POSTGRES_USER / POSTGRES_DB from .env if present
-$envVars = @{}
-if (Test-Path ".env") {
-    Get-Content ".env" | ForEach-Object {
-        if ($_ -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$') {
-            $envVars[$Matches[1]] = $Matches[2].Trim('"', "'")
-        }
-    }
-}
-$PgUser = if ($envVars["POSTGRES_USER"]) { $envVars["POSTGRES_USER"] } else { "postgres" }
-$PgDb   = if ($envVars["POSTGRES_DB"])   { $envVars["POSTGRES_DB"] }   else { "orders" }
-
-Write-Host "Checking PostgreSQL container (user=$PgUser, db=$PgDb)..." -ForegroundColor Yellow
-docker compose exec -T postgres pg_isready -U $PgUser -d $PgDb
+Write-Host "Checking PostgreSQL container..." -ForegroundColor Yellow
+docker compose exec -T postgres pg_isready -U postgres -d orders
 if ($LASTEXITCODE -ne 0) {
     Write-Error "PostgreSQL is not ready! Run 'docker compose up -d' first."
     exit 1
@@ -35,7 +23,7 @@ $Scripts = @(
 )
 foreach ($s in $Scripts) {
     Write-Host "Running $s ..." -ForegroundColor Yellow
-    docker compose exec -T postgres psql -U $PgUser -d $PgDb -f "/sql/$s"
+    docker compose exec -T postgres psql -U postgres -d orders -f "/sql/$s"
     if ($LASTEXITCODE -ne 0) {
         Write-Error "$s failed."
         exit 1

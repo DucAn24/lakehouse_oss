@@ -18,44 +18,34 @@ const PALETTE = [
 
 const BG_PALETTE = PALETTE.map(c => c.replace('0.85', '0.2'))
 
-function buildOptions(chartType) {
-  const options = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        labels: { color: '#94a3b8', font: { family: 'Inter', size: 11 } },
-      },
-      tooltip: {
-        backgroundColor: '#1a2236',
-        titleColor: '#f0f4f8',
-        bodyColor: '#94a3b8',
-        borderColor: 'rgba(0, 212, 255, 0.2)',
-        borderWidth: 1,
-        cornerRadius: 8,
-        bodyFont: { family: 'Inter' },
-        titleFont: { family: 'Inter', weight: 600 },
-      },
+const BASE_OPTIONS = {
+  responsive: true,
+  maintainAspectRatio: false,
+  plugins: {
+    legend: {
+      labels: { color: '#94a3b8', font: { family: 'Inter', size: 11 } },
     },
-  }
-
-  if (chartType !== 'pie') {
-    const stacked = chartType === 'stacked_bar'
-    options.scales = {
-      x: {
-        stacked,
-        ticks: { color: '#64748b', font: { family: 'Inter', size: 10 } },
-        grid: { color: 'rgba(148, 163, 184, 0.06)' },
-      },
-      y: {
-        stacked,
-        ticks: { color: '#64748b', font: { family: 'Inter', size: 10 } },
-        grid: { color: 'rgba(148, 163, 184, 0.06)' },
-      },
-    }
-  }
-
-  return options
+    tooltip: {
+      backgroundColor: '#1a2236',
+      titleColor: '#f0f4f8',
+      bodyColor: '#94a3b8',
+      borderColor: 'rgba(0, 212, 255, 0.2)',
+      borderWidth: 1,
+      cornerRadius: 8,
+      bodyFont: { family: 'Inter' },
+      titleFont: { family: 'Inter', weight: 600 },
+    },
+  },
+  scales: {
+    x: {
+      ticks: { color: '#64748b', font: { family: 'Inter', size: 10 } },
+      grid: { color: 'rgba(148, 163, 184, 0.06)' },
+    },
+    y: {
+      ticks: { color: '#64748b', font: { family: 'Inter', size: 10 } },
+      grid: { color: 'rgba(148, 163, 184, 0.06)' },
+    },
+  },
 }
 
 function buildDatasets(chart) {
@@ -89,9 +79,10 @@ export default function ChartRenderer({ chart }) {
     )
   }
 
-  const options = buildOptions(chart.type)
+  const options = { ...BASE_OPTIONS }
 
   if (chart.type === 'pie') {
+    delete options.scales
     return (
       <div style={{ height: 280 }}>
         <Pie data={data} options={options} />
@@ -100,6 +91,8 @@ export default function ChartRenderer({ chart }) {
   }
 
   if (chart.type === 'stacked_bar') {
+    options.scales.x.stacked = true
+    options.scales.y.stacked = true
     return (
       <div style={{ height: 280 }}>
         <Bar data={data} options={options} />

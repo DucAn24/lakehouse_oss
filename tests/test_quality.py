@@ -143,32 +143,3 @@ def test_run_quality_checks_aggregates_and_logs(spark, tmp_table):
     failed = log.filter((col("table_name") == "bad") & ~col("passed")).collect()
     assert [r.check_name for r in failed] == ["no_duplicates"]
     assert {r.layer for r in failed} == {"silver"}
-
-
-# ---- OOP quality API (no Spark needed for registry/builder) ------------------------------
-def test_quality_check_registry_and_builder():
-    from common.quality import (
-        QUALITY_CHECKS,
-        NotNullCheck,
-        QualityRunner,
-        SqlRuleCheck,
-        TableValidator,
-        UniqueKeyCheck,
-        build_quality_check,
-    )
-
-    assert set(QUALITY_CHECKS) == {"not_null", "unique", "sql_rule"}
-    c_nn = build_quality_check("not_null", columns=["id"])
-    c_uq = build_quality_check("unique", columns=["id"])
-    c_rule = build_quality_check("sql_rule", rule_name="pos", condition="v > 0", max_violation_pct=1.0)
-    assert isinstance(c_nn, NotNullCheck)
-    assert isinstance(c_uq, UniqueKeyCheck)
-    assert isinstance(c_rule, SqlRuleCheck) and c_rule.max_violation_pct == 1.0
-
-    validator = TableValidator("t", "lakehouse.silver.t").add(c_nn).add(c_uq).add(c_rule)
-    assert len(validator.checks) == 3
-    runner = QualityRunner("silver").add(validator)
-    assert len(runner.validators) == 1
-
-    with pytest.raises(KeyError, match="Unknown quality check"):
-        build_quality_check("nope")

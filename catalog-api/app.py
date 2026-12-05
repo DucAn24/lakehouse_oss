@@ -1,12 +1,10 @@
 """Catalog API — unified metadata, lineage, and search for the lakehouse portal."""
 
-import hmac
 import logging
 import os
 
-from fastapi import Depends, FastAPI, Header, Query, HTTPException
+from fastapi import FastAPI, Header, Query, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import APIKeyHeader
 
 from core import iceberg
 from core.metadata import store
@@ -14,16 +12,6 @@ from core.lineage import lineage
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-API_KEY = os.getenv("API_KEY", "")
-_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
-
-
-async def verify_api_key(api_key: str = Depends(_api_key_header)):
-    """Validate X-API-Key when API_KEY is set; skip when empty (dev mode)."""
-    if API_KEY and not hmac.compare_digest(api_key or "", API_KEY):
-        raise HTTPException(status_code=401, detail="Invalid or missing API key")
-
 
 app = FastAPI(
     title="Lakehouse Catalog API",
@@ -33,7 +21,7 @@ app = FastAPI(
 
 # The portal reaches this API through its nginx proxy (same origin); CORS only matters for
 # direct access, so allow just the configured origins (comma-separated), no credentials.
-CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3002,http://localhost:5173").split(",") if o.strip()]
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3002").split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
@@ -57,7 +45,7 @@ async def health():
 # Tables / Catalog
 # ---------------------------------------------------------------------------
 
-@app.get("/tables", dependencies=[Depends(verify_api_key)])
+@app.get("/tables")
 def list_tables(layer: str = Query(None, description="Filter by layer: bronze, silver, gold")):
     """List all tables, optionally filtered by layer."""
     tables = store.all_tables(layer=layer)
@@ -79,7 +67,7 @@ def list_tables(layer: str = Query(None, description="Filter by layer: bronze, s
     }
 
 
-@app.get("/tables/{layer}/{table}", dependencies=[Depends(verify_api_key)])
+@app.get("/tables/{layer}/{table}")
 def get_table(layer: str, table: str):
     """Full table detail: columns, descriptions, FK relationships, DQ, and keys."""
     info = store.get_table(layer, table)
@@ -88,7 +76,7 @@ def get_table(layer: str, table: str):
     return info
 
 
-@app.get("/tables/{layer}/{table}/sample", dependencies=[Depends(verify_api_key)])
+@app.get("/tables/{layer}/{table}/sample")
 def get_sample(layer: str, table: str, limit: int = Query(10, ge=1, le=50)):
     """Fetch sample rows from a silver or gold table."""
     info = store.get_table(layer, table)
@@ -98,7 +86,7 @@ def get_sample(layer: str, table: str, limit: int = Query(10, ge=1, le=50)):
         return store.sample(layer, table, limit)
     except Exception as e:
         logger.warning("Sample query for %s/%s failed: %s", layer, table, e)
-        raise HTTPException(status_code=502, detail="Sample query failed.")
+        raise HTTPException(status_code=502, detail=f"Query failed: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -114,23 +102,23 @@ def _iceberg(fetch, layer: str, table: str, *args):
         raise HTTPException(status_code=404, detail=f"Table {layer}/{table} has not been written yet")
     except Exception as e:
         logger.warning("Iceberg metadata for %s/%s failed: %s", layer, table, e)
-        raise HTTPException(status_code=502, detail="Iceberg catalog request failed.")
+        raise HTTPException(status_code=502, detail=f"Iceberg catalog request failed: {e}")
 
 
-@app.get("/tables/{layer}/{table}/snapshots", dependencies=[Depends(verify_api_key)])
+@app.get("/tables/{layer}/{table}/snapshots")
 def get_snapshots(layer: str, table: str, limit: int = Query(50, ge=1, le=500)):
     """Iceberg snapshots, newest first: operation and added / deleted / total record counts."""
     snaps = _iceberg(iceberg.snapshots, layer, table, limit)
     return {"table": iceberg.identifier(layer, table), "snapshots": snaps, "count": len(snaps)}
 
 
-@app.get("/tables/{layer}/{table}/history", dependencies=[Depends(verify_api_key)])
+@app.get("/tables/{layer}/{table}/history")
 def get_history(layer: str, table: str):
     """Iceberg snapshot log: which snapshot was current when (time-travel targets)."""
     return {"table": iceberg.identifier(layer, table), "history": _iceberg(iceberg.history, layer, table)}
 
 
-@app.get("/tables/{layer}/{table}/properties", dependencies=[Depends(verify_api_key)])
+@app.get("/tables/{layer}/{table}/properties")
 def get_properties(layer: str, table: str):
     """Iceberg format metadata: location, current snapshot, partition spec, sort order, table properties."""
     return _iceberg(iceberg.table_properties, layer, table)
@@ -140,7 +128,7 @@ def get_properties(layer: str, table: str):
 # Search
 # ---------------------------------------------------------------------------
 
-@app.get("/search", dependencies=[Depends(verify_api_key)])
+@app.get("/search")
 def search_tables(q: str = Query(..., min_length=1, description="Search query")):
     """Search tables, columns, and descriptions."""
     return {"results": store.search(q), "query": q}
@@ -150,13 +138,13 @@ def search_tables(q: str = Query(..., min_length=1, description="Search query"))
 # Lineage
 # ---------------------------------------------------------------------------
 
-@app.get("/lineage", dependencies=[Depends(verify_api_key)])
+@app.get("/lineage")
 def get_lineage():
     """Full lineage graph (all layers)."""
     return lineage.full_graph()
 
 
-@app.get("/lineage/{table}", dependencies=[Depends(verify_api_key)])
+@app.get("/lineage/{table}")
 def get_table_lineage(table: str):
     """Upstream/downstream lineage for one table."""
     result = lineage.table_lineage(table)
@@ -169,7 +157,7 @@ def get_table_lineage(table: str):
 # Stats
 # ---------------------------------------------------------------------------
 
-@app.get("/stats", dependencies=[Depends(verify_api_key)])
+@app.get("/stats")
 def get_stats():
     """Platform-level statistics."""
     return store.stats()
@@ -179,7 +167,7 @@ def get_stats():
 # Cache management
 # ---------------------------------------------------------------------------
 
-@app.post("/cache/invalidate", dependencies=[Depends(verify_api_key)])
+@app.post("/cache/invalidate")
 def invalidate_cache(x_requested_with: str = Header(None)):
     """Force refresh metadata and lineage caches.
 

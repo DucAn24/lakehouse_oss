@@ -1,17 +1,50 @@
 """Single registry of every lakehouse table: layer -> table name -> Iceberg identifier.
 
 Identifiers are `<catalog>.<layer>.<table>` in the Polaris catalog (common.config.CATALOG), the same
-names Spark, Trino/dbt and every other Iceberg client use.
-
-Bronze and Silver tables (including Debezium topics and silver MERGE keys) are loaded from the
-YAML metadata files under ``spark/app/metadata/`` via ``common.metadata``. Gold tables correspond
-to the dbt models under ``dbt/models/``.
+names Spark, Trino/dbt and every other Iceberg client use. Jobs, the data quality gates and table
+maintenance all resolve tables here; when adding a table, add it here too.
 """
 
 from __future__ import annotations
 
 from common.config import CATALOG
-from common.metadata import bronze_tables, silver_tables
+
+# Bronze tables are named after the source table and fed by its Debezium topic.
+_BRONZE_TOPICS = {
+    "olist_orders": "olist.public.olist_orders",
+    "olist_customers": "olist.public.olist_customers",
+    "olist_geolocation": "olist.public.olist_geolocation",
+    "olist_order_items": "olist.public.olist_order_items",
+    "olist_order_payments": "olist.public.olist_order_payments",
+    "olist_order_reviews": "olist.public.olist_order_reviews",
+    "olist_products": "olist.public.olist_products",
+    "olist_sellers": "olist.public.olist_sellers",
+    "product_category_translation": "olist.public.product_category_translation",
+    "click_customers": "clickstream.public.click_customers",
+    "click_products": "clickstream.public.click_products",
+    "click_sessions": "clickstream.public.click_sessions",
+    "click_orders": "clickstream.public.click_orders",
+    "click_order_items": "clickstream.public.click_order_items",
+    "click_events": "clickstream.public.click_events",
+    "click_reviews": "clickstream.public.click_reviews",
+}
+
+_SILVER_TABLES = [
+    "olist_customers",
+    "olist_sellers",
+    "olist_products",
+    "olist_orders",
+    "olist_order_items",
+    "olist_order_payments",
+    "olist_order_reviews",
+    "click_customers",
+    "click_products",
+    "click_sessions",
+    "click_orders",
+    "click_order_items",
+    "click_events",
+    "click_reviews",
+]
 
 _GOLD_TABLES = [
     "dim_date",
@@ -30,19 +63,30 @@ _GOLD_TABLES = [
     "fact_click_reviews",
 ]
 
-_bronze = bronze_tables()
-_silver = silver_tables()
+# Business key of each silver table: the MERGE key of `common.writers.upsert_with_metrics`
+# (must stay unique, same columns as the silver DQ `primary_keys`).
+SILVER_KEYS: dict[str, list[str]] = {
+    "olist_customers": ["customer_id"],
+    "olist_sellers": ["seller_id"],
+    "olist_products": ["product_id"],
+    "olist_orders": ["order_id"],
+    "olist_order_items": ["order_id", "order_item_id"],
+    "olist_order_payments": ["order_id", "payment_sequential"],
+    "olist_order_reviews": ["review_id", "order_id"],
+    "click_customers": ["customer_id"],
+    "click_products": ["product_id"],
+    "click_sessions": ["session_id"],
+    "click_orders": ["order_id"],
+    "click_order_items": ["order_id", "product_id"],
+    "click_events": ["event_id"],
+    "click_reviews": ["review_id"],
+}
 
-# Bronze table name -> Debezium Kafka topic (driven by metadata/bronze/*.yml).
-BRONZE_TOPICS: dict[str, str] = {name: spec.topic for name, spec in _bronze.items()}
-
-# Business key of each silver table: MERGE key of `common.writers.upsert_with_metrics`
-# and DQ primary key (driven by metadata/silver/*.yml).
-SILVER_KEYS: dict[str, list[str]] = {name: list(spec.keys) for name, spec in _silver.items()}
+BRONZE_TOPICS: dict[str, str] = dict(_BRONZE_TOPICS)
 
 TABLES: dict[str, dict[str, str]] = {
-    "bronze": {name: f"{CATALOG}.bronze.{name}" for name in _bronze},
-    "silver": {name: f"{CATALOG}.silver.{name}" for name in _silver},
+    "bronze": {name: f"{CATALOG}.bronze.{name}" for name in _BRONZE_TOPICS},
+    "silver": {name: f"{CATALOG}.silver.{name}" for name in _SILVER_TABLES},
     "gold": {name: f"{CATALOG}.gold.{name}" for name in _GOLD_TABLES},
 }
 

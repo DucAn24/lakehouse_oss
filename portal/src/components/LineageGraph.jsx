@@ -4,7 +4,6 @@ import {
   Background,
   Controls,
   MiniMap,
-  Handle,
   useNodesState,
   useEdgesState,
   Position,
@@ -16,10 +15,8 @@ import '@xyflow/react/dist/style.css'
 function LineageNodeComponent({ data }) {
   return (
     <div className={`lineage-node ${data.layer} ${data.highlight ? 'highlight' : ''}`}>
-      <Handle type="target" position={Position.Left} style={{ opacity: 0 }} />
       <div className="lineage-node-label">{data.label}</div>
       <div className="lineage-node-layer">{data.layer}</div>
-      <Handle type="source" position={Position.Right} style={{ opacity: 0 }} />
     </div>
   )
 }

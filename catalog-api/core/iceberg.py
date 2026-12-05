@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 CATALOG_NAME = os.getenv("ICEBERG_CATALOG", "lakehouse")
 CACHE_TTL = int(os.getenv("ICEBERG_CACHE_TTL", "60"))
 
-__all__ = ["NoSuchTableError", "identifier", "location", "total_records", "table_properties", "snapshots", "history", "invalidate"]
+__all__ = ["NoSuchTableError", "identifier", "location", "table_properties", "snapshots", "history", "invalidate"]
 
 _catalog: Optional[Catalog] = None
 _catalog_lock = threading.Lock()
@@ -78,18 +78,6 @@ def location(layer: str, table: str) -> Optional[str]:
         return _load(layer, table).location()
     except Exception as e:
         logger.warning("Iceberg location of %s.%s unavailable: %s", layer, table, e)
-        return None
-
-
-def total_records(layer: str, table: str) -> Optional[int]:
-    """Row count from the current Iceberg snapshot summary (no data scan), or None if unavailable."""
-    try:
-        current = _load(layer, table).current_snapshot()
-        if not current or not current.summary:
-            return None
-        return _int(current.summary.additional_properties.get("total-records"))
-    except Exception as e:
-        logger.warning("Iceberg row count of %s.%s unavailable: %s", layer, table, e)
         return None
 
 

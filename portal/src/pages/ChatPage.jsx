@@ -1,5 +1,4 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { marked } from 'marked'
 import { chatAPI } from '../api'
 import QueryResultBlock from '../components/QueryResultBlock'
 
@@ -12,32 +11,19 @@ const DEFAULT_SUGGESTIONS = [
   "What's the average review score?",
 ]
 
-function escapeHtml(str) {
-  return String(str)
+function parseMarkdown(text) {
+  // Simple markdown: **bold**, *italic*, `code`, newlines
+  // Escape first: the result is injected as HTML and the text may echo query rows / user input
+  return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
-}
-
-const safeRenderer = new marked.Renderer()
-safeRenderer.html = ({ text }) => escapeHtml(text)
-safeRenderer.link = ({ href, title, tokens }) => {
-  const label = safeRenderer.parser.parseInline(tokens)
-  if (!href || !/^(https?:\/\/|\/)/i.test(href)) {
-    return label
-  }
-  const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
-  return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${label}</a>`
-}
-
-function parseMarkdown(text) {
-  return marked.parse(text || '', {
-    breaks: true,
-    gfm: true,
-    renderer: safeRenderer,
-  })
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/`(.+?)`/g, '<code>$1</code>')
+    .replace(/\n/g, '<br/>')
 }
 
 export default function ChatPage() {

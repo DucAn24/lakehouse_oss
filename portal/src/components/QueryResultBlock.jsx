@@ -1,25 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import ChartRenderer from './ChartRenderer'
-
-const PAGE_SIZE = 50
-
-function csvCell(value) {
-  if (value === null || value === undefined) return ''
-  const str = String(value)
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`
-  }
-  return str
-}
 
 export default function QueryResultBlock({ result }) {
   const [showSql, setShowSql] = useState(true)
   const [copied, setCopied] = useState(false)
-  const [page, setPage] = useState(0)
-
-  useEffect(() => {
-    setPage(0)
-  }, [result])
 
   const copySQL = () => {
     navigator.clipboard.writeText(result.sql).then(() => {
@@ -27,26 +11,6 @@ export default function QueryResultBlock({ result }) {
       setTimeout(() => setCopied(false), 2000)
     })
   }
-
-  const downloadCSV = () => {
-    if (!result.rows?.length || !result.columns?.length) return
-    const header = result.columns.map(csvCell).join(',')
-    const lines = result.rows.map(row => result.columns.map(col => csvCell(row[col])).join(','))
-    const blob = new Blob([[header, ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'query-result.csv'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
-  }
-
-  const totalRows = result.rows?.length || 0
-  const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_SIZE))
-  const startIdx = page * PAGE_SIZE
-  const visibleRows = (result.rows || []).slice(startIdx, startIdx + PAGE_SIZE)
 
   return (
     <div className="query-result-block">
@@ -58,16 +22,9 @@ export default function QueryResultBlock({ result }) {
             <span style={{ marginLeft: 8, fontWeight: 400, opacity: 0.6 }}>{result.execution_ms}ms</span>
           )}
         </span>
-        <div style={{ display: 'flex', gap: 6 }}>
-          {totalRows > 0 && (
-            <button className="copy-btn" onClick={downloadCSV}>
-              ⬇ CSV
-            </button>
-          )}
-          <button className="copy-btn" onClick={copySQL}>
-            {copied ? '✓ Copied' : '📋 Copy'}
-          </button>
-        </div>
+        <button className="copy-btn" onClick={copySQL}>
+          {copied ? '✓ Copied' : '📋 Copy'}
+        </button>
       </div>
       {showSql && (
         <div className="query-sql">{result.sql}</div>
@@ -81,7 +38,7 @@ export default function QueryResultBlock({ result }) {
       )}
 
       {/* Data table */}
-      {totalRows > 0 && (
+      {result.rows && result.rows.length > 0 && (
         <div className="query-data-table">
           <table className="sample-table">
             <thead>
@@ -90,8 +47,8 @@ export default function QueryResultBlock({ result }) {
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map((row, i) => (
-                <tr key={startIdx + i}>
+              {result.rows.slice(0, 50).map((row, i) => (
+                <tr key={i}>
                   {result.columns.map(col => (
                     <td key={col} title={String(row[col] ?? '')}>
                       {row[col] === null ? <span style={{ opacity: 0.3 }}>null</span> : String(row[col])}
@@ -101,30 +58,9 @@ export default function QueryResultBlock({ result }) {
               ))}
             </tbody>
           </table>
-          {(totalRows > PAGE_SIZE || result.row_count > totalRows) && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              <span>
-                Showing {startIdx + 1}–{Math.min(startIdx + PAGE_SIZE, totalRows)} of {result.row_count ?? totalRows} rows
-              </span>
-              {totalPages > 1 && (
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <button
-                    className="copy-btn"
-                    onClick={() => setPage(p => Math.max(0, p - 1))}
-                    disabled={page === 0}
-                  >
-                    ← Prev
-                  </button>
-                  <span>Page {page + 1} / {totalPages}</span>
-                  <button
-                    className="copy-btn"
-                    onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
-                    disabled={page >= totalPages - 1}
-                  >
-                    Next →
-                  </button>
-                </div>
-              )}
+          {result.row_count > 50 && (
+            <div style={{ padding: '8px 12px', fontSize: '0.75rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+              Showing 50 of {result.row_count} rows
             </div>
           )}
         </div>

@@ -1,7 +1,7 @@
 """Pipeline metrics tracker.
 
 Logs execution metadata (row counts, duration, status) to the Iceberg table
-common.tables.METRICS_TABLE so runs can be monitored via Trino / Grafana / Portal.
+common.tables.METRICS_TABLE so runs can be monitored via Trino / Grafana / Metabase.
 """
 
 from __future__ import annotations

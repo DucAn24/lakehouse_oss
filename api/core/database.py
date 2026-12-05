@@ -10,10 +10,9 @@ from dotenv import load_dotenv
 
 # Keywords that must never reach Trino from chatbot-generated queries
 _BLOCKED_KEYWORDS = re.compile(
-    r"\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|TRUNCATE|MERGE|REPLACE|GRANT|REVOKE|CALL|EXECUTE|PREPARE|DEALLOCATE)\b",
+    r"\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|TRUNCATE|MERGE|REPLACE|GRANT|REVOKE)\b",
     re.IGNORECASE,
 )
-_BLOCKED_SCHEMAS = re.compile(r"\b(system|information_schema)\s*\.", re.IGNORECASE)
 _READ_QUERY_START = re.compile(r"^(SELECT|WITH)\b", re.IGNORECASE)
 _MAX_QUERY_LIMIT = 1000
 
@@ -45,8 +44,6 @@ def is_safe_query(sql: str) -> tuple[bool, str]:
     match = _BLOCKED_KEYWORDS.search(sql)
     if match:
         return False, f"Operation '{match.group().upper()}' is not allowed. Only SELECT queries are permitted."
-    if _BLOCKED_SCHEMAS.search(sql):
-        return False, "Access to system schemas is not allowed."
     return True, ""
 
 
@@ -78,7 +75,6 @@ def get_trino_connection():
             user=config["user"],
             catalog=config["catalog"],
             schema=config["schema"],
-            http_scheme=config["http_scheme"],
         )
         yield conn
     except Exception as e:
@@ -142,8 +138,9 @@ def execute_raw_query(sql: str, limit: int = 50, validate: bool = True) -> Dict[
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise ValueError("Query limit must be a positive integer.")
     limit = min(limit, _MAX_QUERY_LIMIT)
-    sql = sql.strip().rstrip(";").strip()
-    sql = f"SELECT * FROM ({sql}) AS _q LIMIT {limit}"
+    sql = sql.strip().rstrip(";")
+    if "LIMIT" not in sql.upper():
+        sql += f" LIMIT {limit}"
 
     if validate:
         validate_query(sql)

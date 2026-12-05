@@ -4,9 +4,7 @@ lakehouse_bronze_ingestion
 Standalone Bronze DAG for the lakehouse (Olist + Clickstream).
 
 Reads raw CDC data from Kafka into Iceberg bronze tables (Polaris catalog `lakehouse`,
-visible to Spark, Trino and every other Iceberg client as soon as they are written),
-then loads the bronze tables declared with a JDBC source (`jdbc_to_bronze`: full / incremental /
-period loads straight from the database, no Kafka) when any is enabled.
+visible to Spark, Trino and every other Iceberg client as soon as they are written).
 When it finishes, it triggers the silver DAG.
 """
 
@@ -18,8 +16,7 @@ from airflow import DAG
 from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
 
 from alerting import notify_failure
-from bronze_tasks import build_bronze_ingestion_tasks
-from spark_submit_defaults import dq_kwargs
+from spark_submit_defaults import BRONZE_JOBS, common_kwargs, dq_kwargs
 
 DEFAULT_ARGS = {
     "owner": "data-engineering",
@@ -32,7 +29,7 @@ DEFAULT_ARGS = {
 
 with DAG(
     dag_id="lakehouse_bronze_ingestion",
-    description="Kafka / JDBC → Bronze ingestion for Olist + Clickstream",
+    description="Kafka → Bronze ingestion for Olist + Clickstream",
     schedule=None,
     start_date=datetime(2024, 1, 1),
     catchup=False,
@@ -41,8 +38,14 @@ with DAG(
     tags=["lakehouse", "spark", "bronze"],
     doc_md=__doc__,
 ) as dag:
-    ingestion_tasks = build_bronze_ingestion_tasks()
+    kafka_to_bronze = SparkSubmitOperator(
+        task_id="kafka_to_bronze",
+        **common_kwargs(
+            "LakehouseKafkaToBronze",
+            f"{BRONZE_JOBS}/kafka_to_bronze.py",
+        ),
+    )
 
     dq_bronze = SparkSubmitOperator(task_id="dq_bronze", **dq_kwargs("bronze"))
 
-    ingestion_tasks[-1] >> dq_bronze
+    kafka_to_bronze >> dq_bronze

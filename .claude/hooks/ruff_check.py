@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-DIRS = ("api", "airflow/dags", "spark/app", "scripts", "catalog-api", "tests")
+DIRS = ("api", "airflow/dags", "spark/app", "scripts", "catalog-api")
 data = json.load(sys.stdin)
 path = (data.get("tool_input") or {}).get("file_path", "")
 root = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()

@@ -89,8 +89,9 @@ flowchart TB
     subgraph ServingTier["05. Query, Serving & Application Tier (profile: apps)"]
         TRINO["Trino 483\n(Iceberg connector)"]
         GRAFANA["Grafana 11\n(Lakehouse Overview &\nPipeline Monitoring)"]
-        FASTAPI["FastAPI / MiMo AI\n(Gold Dashboard API & Chatbot)"]
-        CATAPI["Catalog API + Portal\n(Gold BI Dashboards, Catalog, Lineage)"]
+        METABASE["Metabase BI\n(Self-Service Dashboards)"]
+        FASTAPI["FastAPI / MiMo AI\n(Text-to-SQL Analytics Chatbot)"]
+        CATAPI["Catalog API + Portal\n(PyIceberg: snapshots, history)"]
         CONSOLE["Polaris Console\n(catalog & principals UI)"]
         EXT["Any Iceberg REST client\n(DuckDB, PyIceberg, Flink, ...)"]
         WEBHOOK[/"Slack / Discord Alert Webhook"\]
@@ -113,9 +114,9 @@ flowchart TB
     CATAPI -->|"Iceberg REST"| POLARIS
     CONSOLE --> POLARIS
     EXT -->|"Iceberg REST"| POLARIS
+    TRINO --> METABASE
     TRINO --> GRAFANA
     TRINO --> FASTAPI
-    FASTAPI --> CATAPI
 
     %% Orchestration & Alerting
     AF -->|"Triggers & Gates"| SparkProcessing
@@ -172,21 +173,9 @@ Every table in the platform is managed through a single central registry in [`sp
 ├──────────────────────────┼─────────────────────────────────────┼───────────────────────────────────────┤
 │ lakehouse.bronze.*       │ lakehouse.silver.*                  │ lakehouse.gold.*                      │
 │ Format: Iceberg v2       │ Format: Iceberg v2 (snapshots)      │ Format: Iceberg v2 (written by Trino) │
-│ Mode: Kafka CDC / JDBC   │ Mode: MERGE Upsert (SILVER_KEYS)    │ Mode: Full Dimensional Rebuild        │
+│ Mode: Kafka CDC Snapshot │ Mode: MERGE Upsert (SILVER_KEYS)    │ Mode: Full Dimensional Rebuild        │
 └──────────────────────────┴─────────────────────────────────────┴───────────────────────────────────────┘
 ```
-
-### Direct Database (JDBC) Ingestion (Without Kafka CDC)
-
-In addition to Debezium Kafka CDC, any SQL database table or `SELECT` query can be ingested directly into `lakehouse.bronze.<table>` over JDBC using [`spark/app/jobs/bronze/jdbc_to_bronze.py`](spark/app/jobs/bronze/jdbc_to_bronze.py) and [`spark/app/common/jdbc.py`](spark/app/common/jdbc.py):
-
-- **Connections** live in [`spark/app/metadata/connections.yml`](spark/app/metadata/connections.yml) with `${ENV_VAR}` placeholders resolved at runtime (`POSTGRES_*` and any `JDBC_*` env vars on Airflow are forwarded automatically to Spark).
-- **Load modes** configured under `load:` in `spark/app/metadata/bronze/<table>.yml` (and overridable per run via CLI `--mode` or Airflow DAG params):
-  - **`full`**: Reads the entire source table/query and replaces the bronze Iceberg table (`write_mode=overwrite`).
-  - **`incremental`**: Reads rows where `load.column > max(after.<column>)` already in bronze (or `>= initial_value` on first run) and appends them (`write_mode=append`).
-  - **`period`**: Reads a half-open time window `[start, end)` on `load.column` (`period`: `hour` | `day` | `week` | `month`, `periods`: count, default = previous complete period(s) in UTC) and deletes + appends only that window in bronze (`write_mode=overwrite_window`), making reruns and historical backfills idempotent.
-- **Zero downstream changes**: JDBC bronze rows are written in the same envelope layout (`before`, `after`, `op = 'r'`, `ts_ms`, plus standard bronze metadata columns) as Kafka CDC tables, so Silver dedup/MERGE, DQ checks, and Catalog lineage work identically.
-- **Examples & Orchestration**: Disabled example configs for all three modes ship in `spark/app/metadata/bronze/jdbc_*.yml`. Trigger manually (including ad-hoc `--table`, `--mode`, `--start`, `--end` backfills) via the `lakehouse_jdbc_ingestion` Airflow DAG; enabled JDBC tables also run automatically in `lakehouse_bronze_ingestion` and `lakehouse_etl_pipeline`.
 
 ### Dimensional Data Modeling (Gold Layer)
 
@@ -245,7 +234,7 @@ All tables are **Apache Iceberg** (spec v2) tables in one **Apache Polaris** cat
    - [`polaris/init.sh`](polaris/init.sh) (service `polaris-init`, idempotent) creates the catalog on `s3://lakehouse/`, grants `CATALOG_MANAGE_CONTENT`, and creates the namespaces `bronze`, `silver`, `gold`, `monitoring`. Tables land under `s3://lakehouse/<namespace>/<table>`.
    - No credential vending (`stsUnavailable`): Polaris writes table metadata with its own S3 key, and every engine reads/writes data files with its own S3 keys. Only `endpointInternal` is set, so each client keeps its own S3 address (`s3:8333` in Docker, `localhost:8333` on the host).
 2. **Spark** uses Iceberg's `SparkCatalog` (`type=rest`, OAuth2 client credentials, `S3FileIO`), configured in [`common/config.py`](spark/app/common/config.py). Jobs address tables by identifier (`lakehouse.silver.olist_orders`), never by path.
-3. **Trino** uses its Iceberg connector against the same catalog ([`trino/catalog/lakehouse.properties`](trino/catalog/lakehouse.properties), credentials from the environment). dbt builds gold through it; Grafana, the Portal Gold BI dashboards, the chatbot and the catalog API query `lakehouse.<schema>.<table>`.
+3. **Trino** uses its Iceberg connector against the same catalog ([`trino/catalog/lakehouse.properties`](trino/catalog/lakehouse.properties), credentials from the environment). dbt builds gold through it; Grafana, Metabase, the chatbot and the catalog API query `lakehouse.<schema>.<table>`.
 4. **Everything else** that speaks Iceberg REST connects the same way: the catalog API (PyIceberg), the **Polaris Console** (`apps` profile, port `8088`), DuckDB and PyIceberg on the host (see [Querying from Other Engines](#querying-from-other-engines-duckdb-pyiceberg-)), or Flink, Snowflake, StarRocks and Dremio.
 
 ### 4. Observability & Webhook Alerting
@@ -262,25 +251,24 @@ The platform includes production-ready monitoring and alerting provisioned out o
   - Clickstream conversion funnels, bounce rates, device and traffic distribution.
 - **Webhook Alerting Integration**:
   - Configure `ALERT_WEBHOOK_URL` in `.env` (compatible with Slack, Discord `/slack`, Mattermost).
-  - Airflow triggers instant notifications on task failure via [`airflow/dags/alerting.py`](airflow/dags/alerting.py).
+  - Airflow triggers instant notifications on task failure via [`airflow/dags/alerting.py`](file:///d:/Projects/lakehouse_docker/airflow/dags/alerting.py).
   - Grafana alert rules actively monitor table freshness and DQ breach thresholds.
 
 ### 5. Natural Language Analytics Chatbot
 
 An integrated AI assistant running under the `apps` profile:
-- Built with **FastAPI** ([`api/`](api/)) with unauthenticated `GET /health` and optional `X-API-Key` protection on data/chat endpoints.
+- Built with **FastAPI** and styled with modern dark-mode UI ([`api/`](file:///d:/Projects/lakehouse_docker/api)).
 - Powered by **Xiaomi MiMo LLM** (`mimo-v2.5` via OpenAI-compatible API).
 - Translates natural language questions into valid Trino SQL targeting `lakehouse.gold.*` tables.
-- Validates queries (`EXPLAIN (TYPE VALIDATE)`), enforces `SELECT`-only execution, and returns structured query results + chart specs alongside markdown summaries.
+- Validates queries, enforces `SELECT`-only execution, and formats executive business summaries with tabular data.
 
 ### 6. Unified Data Portal & Interactive Lineage
 
-A modern single-page web portal running on port `3002` under the `apps` profile ([`portal/`](portal/)):
-- **Gold Layer BI Dashboard**: Interactive analytics built directly into the portal over all 14 `lakehouse.gold.*` star-schema models (Executive Overview, Olist Marketplace, and Clickstream & Funnel tabs) with date/dimension cross-filtering, click-to-filter Chart.js visualizations, catalog links, and one-click SQL Editor drill-downs.
-- **Data Catalog**: Full backend search across table names, descriptions, column names, and column descriptions across Bronze, Silver, and Gold layers with Iceberg snapshot row counts, primary keys, and data quality scores.
-- **Table Inspector**: Detailed column schema, data types, foreign key relationships, sample data, Iceberg location, and **snapshot history** (operation, added / deleted / total records) with one-click time-travel (`FOR VERSION AS OF`) links into the SQL Editor.
-- **Interactive DAG Lineage**: Visual React Flow graph mapping data progression from PostgreSQL sources (Olist & Clickstream) → Bronze Iceberg (including lookup joins) → Silver Domain Entities → Gold Dimensions & Facts.
-- **SQL Editor & Embedded LakeBot**: Interactive Trino SQL editor with persisted query history, configurable row limits (`50`–`1000`), result pagination, and CSV export, plus LakeBot with safe `marked` markdown rendering and Chart.js visualizations. Nginx forwards `API_KEY` as `X-API-Key` server-side when enabled.
+A modern single-page web portal running on port `3002` under the `apps` profile ([`portal/`](file:///d:/Projects/lakehouse_docker/portal)):
+- **Data Catalog**: Searchable table directory across Bronze, Silver, and Gold layers with metadata, descriptions, primary keys, and data quality pass/fail scores.
+- **Table Inspector**: Detailed column schema, data types, foreign key relationships, live row counts, sample data, the Iceberg location, and the table's **snapshot history** (operation, added / deleted / total records), read from Polaris with PyIceberg by the catalog API (`/tables/{layer}/{table}/snapshots`, `/history`, `/properties`).
+- **Interactive DAG Lineage**: Visual React Flow graph mapping data progression from PostgreSQL sources → Debezium CDC → Bronze Iceberg → Silver Domain Entities → Gold Dimensions & Facts.
+- **Embedded LakeBot**: Conversational analytics interface with real-time Chart.js visualizer, syntax-highlighted SQL blocks, and one-click query execution.
 
 ---
 
@@ -297,8 +285,9 @@ A modern single-page web portal running on port `3002` under the `apps` profile 
 | **SeaweedFS S3 API** | `localhost:8333` | `8333` | S3 object storage (service `s3`) | `admin` / `password123` |
 | **PostgreSQL** | `localhost:5432` | `5432` | OLTP source database (`orders`) | `postgres` / `123456` |
 | **Apache Kafka** | `localhost:29092` | `9092` | KRaft distributed event broker | — |
+| **Metabase** *(apps)* | [localhost:3000](http://localhost:3000) | `3000` | Business intelligence & visualizations | Initial setup on first visit |
 | **Grafana** *(apps)* | [localhost:3001](http://localhost:3001) | `3000` | Pre-provisioned dashboards & alerts | `admin` / `admin` |
-| **Lakehouse Portal** *(apps)* | [localhost:3002](http://localhost:3002) | `80` | Gold BI dashboards, data catalog, lineage, SQL Editor & LakeBot | — |
+| **Lakehouse Portal** *(apps)* | [localhost:3002](http://localhost:3002) | `80` | Unified catalog, interactive lineage & LakeBot | — |
 | **Catalog API** *(apps)* | [localhost:8087](http://localhost:8087) | `8000` | Metadata catalog, lineage & search API | — |
 | **Kafka UI** *(apps)* | [localhost:8085](http://localhost:8085) | `8080` | Topic message & consumer inspector | — |
 | **FastAPI / Chatbot** *(apps)* | [localhost:8000](http://localhost:8000) (API only, UI is in the portal) | `8000` | SQL API & MiMo AI query assistant | — |
@@ -311,13 +300,7 @@ A modern single-page web portal running on port `3002` under the `apps` profile 
 ### Prerequisites
 
 - **Docker Desktop** with **WSL2** backend enabled (Windows) or native Docker Engine (Linux/macOS).
-- **RAM Allocation**: Tuned to run comfortably on a **16 GB laptop with 9 GB RAM assigned to Docker/WSL2** (core pipeline limits total ~6.6 GB, ~3–4.5 GB live RSS; adding all `--profile apps` services totals ~7.9 GB limits, ~5.8–6.8 GB peak RSS). On Windows, adding `autoMemoryReclaim=gradual` and `swap=4GB` to `%USERPROFILE%\.wslconfig` helps WSL2 return idle cache to Windows:
-  ```ini
-  [wsl2]
-  memory=9GB
-  swap=4GB
-  autoMemoryReclaim=gradual
-  ```
+- **RAM Allocation**: Minimum **8 GB RAM** assigned to Docker/WSL2 (core pipeline requires ~7–8 GB; adding `--profile apps` requires ~10–11 GB).
 - **PowerShell** (Windows) or **Bash** (Linux/macOS).
 - Git.
 
@@ -386,25 +369,23 @@ docker compose exec trino trino --catalog lakehouse --schema silver --execute 'S
 
 ### Enabling the BI & Application Tier
 
-Launch either all application services (`apps`) or only the lightweight groups you need (recommended on 8–9 GB Docker setups):
+To launch Metabase, Grafana, Kafka UI, and the FastAPI Chatbot:
 
 ```powershell
-# Lightweight combos (start only what you need)
-docker compose --profile portal up -d                         # Data Portal (Gold BI + Catalog + LakeBot, ~640 MB)
-docker compose --profile portal --profile monitoring up -d    # + Grafana dashboards & alerts (+256 MB)
-docker compose --profile admin up -d                          # Kafka UI + Polaris Console (~384 MB)
-
-# Or start all application services at once
+# Start all application services
 docker compose --profile apps up -d
 
 # Check applications status
 docker compose --profile apps ps
 
 # To free up RAM during heavy Spark processing, stop apps anytime:
-docker compose --profile apps stop grafana kafka-ui fastapi catalog-api portal polaris-console
+docker compose --profile apps stop metabase grafana kafka-ui fastapi polaris-console
 ```
 
-Access the **Lakehouse Portal** at **[http://localhost:3002](http://localhost:3002)** for interactive Gold-layer BI dashboards, catalog browsing, lineage, and SQL Editor, or Grafana at **[http://localhost:3001](http://localhost:3001)** (`admin` / `admin`) for **Lakehouse Overview** and **Pipeline Monitoring**!
+Access Grafana at **[http://localhost:3001](http://localhost:3001)** (`admin` / `admin`) and explore the **Lakehouse Overview** and **Pipeline Monitoring** dashboards under the *Lakehouse* folder!
+
+> [!NOTE]
+> Metabase's Trino connection is set up by hand in its UI: host `trino`, port `8080`, catalog **`lakehouse`**.
 
 The **Polaris Console** ([localhost:8088](http://localhost:8088)) is built from [apache/polaris-tools](https://github.com/apache/polaris-tools) (pinned commit) the first time the `apps` profile is built, and logs in with the Polaris root client id / secret from `.env`.
 
@@ -429,7 +410,7 @@ Connection settings for any other client: catalog URI `http://localhost:8181/api
 The Iceberg tables are rebuilt from the sources (bronze re-reads every Kafka topic from the earliest offset on each run; silver and gold are derived), so the switch is a clean rebuild. Pipeline metrics and the DQ history start over.
 
 1. Add `POLARIS_ROOT_CLIENT_ID` / `POLARIS_ROOT_CLIENT_SECRET` to `.env` (see `.env.example`) and remove the `UC_*` entries.
-2. Stop the stack and delete the old lake data and Unity Catalog state. Keep `./data/postgres`, which holds the sources and Airflow:
+2. Stop the stack and delete the old lake data and Unity Catalog state. Keep `./data/postgres`, which holds the sources, Airflow and Metabase:
 
    ```powershell
    docker compose --profile apps down
@@ -444,7 +425,7 @@ The Iceberg tables are rebuilt from the sources (bronze re-reads every Kafka top
    docker compose --profile apps up -d --build
    ```
 
-4. Trigger `lakehouse_etl_pipeline` and open the Portal Gold Dashboard at `http://localhost:3002`.
+4. Trigger `lakehouse_etl_pipeline`, and re-point Metabase to catalog `lakehouse`.
 
 ### Migrating from MinIO to SeaweedFS
 
@@ -476,14 +457,12 @@ Host Filesystem                      Container Path                  Reload Mech
 ─────────────────────────────────────────────────────────────────────────────────────────────
 ./spark/app                 ──►     /opt/spark/app                  Next spark-submit task
 ./airflow/dags              ──►     /opt/airflow/dags               Airflow scheduler auto-refresh
-./dbt                       ──►     /opt/airflow/dbt                Next dbt_build task
 ./api                       ──►     /app                            uvicorn --reload (instant)
-./catalog-api               ──►     /app                            uvicorn --reload (instant)
 ./grafana/dashboards        ──►     /var/lib/grafana/dashboards     Grafana auto-reloads in ~30s
 ```
 
 > [!NOTE]
-> Modifying Spark transformations, dbt models, Airflow DAGs, or FastAPI/Catalog API endpoints **never requires rebuilding container images**. Only Dockerfile, `requirements.txt`, or `portal/` frontend changes require `docker compose build <svc>`.
+> Modifying Spark transformations, Airflow DAG definitions, or FastAPI endpoints **never requires rebuilding container images**. Simply edit and run!
 
 ### Common Docker Compose Commands
 
@@ -510,17 +489,17 @@ docker compose down -v
 Follow this 5-step checklist to introduce a new table:
 
 1. **Create the Job / Model**:
-   - For Silver: Write [`spark/app/jobs/silver/<domain>/<table_name>.py`](spark/app/jobs/silver/). Use `upsert_with_metrics(..., SILVER_KEYS[table])`.
+   - For Silver: Write [`spark/app/jobs/silver/<domain>/<table_name>.py`](file:///d:/Projects/lakehouse_docker/spark/app/jobs/silver/). Use `upsert_with_metrics(..., SILVER_KEYS[table])`.
    - For Gold: Write the dbt model [`dbt/models/<dimensions|facts>/<table_name>.sql`](dbt/models/) starting with `{{ config(properties=gold_properties()) }}`, and declare its tests in `_dimensions.yml` / `_facts.yml`. No Airflow change needed: `dbt_build` picks it up.
 2. **Register in Table Registry**:
    - Add the table name to [`spark/app/common/tables.py`](spark/app/common/tables.py); its identifier becomes `lakehouse.<layer>.<table>`, which jobs resolve with `table_id(layer, table)`.
    - If Silver, add its primary business key to `SILVER_KEYS`.
 3. **Define Data Quality Rules**:
-   - Add assertion rules into `get_silver_checks()` or `get_gold_checks()` in [`spark/app/common/quality.py`](spark/app/common/quality.py).
+   - Add assertion rules into `get_silver_checks()` or `get_gold_checks()` in [`spark/app/common/quality.py`](file:///d:/Projects/lakehouse_docker/spark/app/common/quality.py).
 4. **Wire Airflow Task** (Silver only):
-   - Add the task entry point to [`airflow/dags/spark_submit_defaults.py`](airflow/dags/spark_submit_defaults.py) and incorporate it into the appropriate stage of [`airflow/dags/lakehouse_etl_pipeline.py`](airflow/dags/lakehouse_etl_pipeline.py).
+   - Add the task entry point to [`airflow/dags/spark_submit_defaults.py`](file:///d:/Projects/lakehouse_docker/airflow/dags/spark_submit_defaults.py) and incorporate it into the appropriate stage of [`airflow/dags/lakehouse_etl_pipeline.py`](file:///d:/Projects/lakehouse_docker/airflow/dags/lakehouse_etl_pipeline.py).
 5. **Add E2E Bronze Fixture**:
-   - Add sample Debezium CDC records in [`tests/bronze_fixtures.py`](tests/bronze_fixtures.py) so automated tests validate the pipeline.
+   - Add sample Debezium CDC records in [`tests/bronze_fixtures.py`](file:///d:/Projects/lakehouse_docker/tests/bronze_fixtures.py) so automated tests validate the pipeline.
 
 ### Static Layout & Quality Gate Checks
 
@@ -528,7 +507,7 @@ Validate repository structure, DAG imports, and Spark layout without starting co
 
 ```powershell
 # Run Ruff linting
-ruff check api/ airflow/dags/ spark/app/ scripts/ catalog-api/ tests/
+ruff check api/ airflow/dags/ spark/app/ scripts/ catalog-api/
 
 # Verify Spark imports, DAG paths, and table registries
 python scripts/check_spark_layout.py
@@ -536,8 +515,8 @@ python scripts/check_spark_layout.py
 # Verify Airflow DAG parsing (checks syntax & missing files)
 python scripts/check_dags.py
 
-# Byte-compile Spark & Catalog API Python files
-Get-ChildItem -Path spark/app, catalog-api -Filter *.py -Recurse | ForEach-Object { python -m py_compile $_.FullName }
+# Byte-compile Spark Python files
+Get-ChildItem -Path spark/app -Filter *.py -Recurse | ForEach-Object { python -m py_compile $_.FullName }
 ```
 
 ### Automated Testing Suite
@@ -556,9 +535,7 @@ python -m pytest tests -v
 - **`test_transforms.py`**: Tests CDC deduplication, timestamp coercion, and the metrics writer.
 - **`test_upsert.py`**: Validates the Iceberg MERGE logic, schema fallback, changelog (`read_changes`) and time travel.
 - **`test_quality.py`**: Tests DQ assertions, failure thresholds, and metric logging.
-- **`test_api.py`** & **`test_catalog_api.py`**: Tests FastAPI SQL/chatbot endpoints, dynamic filter wrapping, `X-API-Key` auth, lineage graph building, and Iceberg metadata row counts.
-- **`test_alerting.py`**: Tests Airflow failure webhook formatting and delivery.
-- **`test_dags.py`**: Ensures Airflow DAG integrity and operator parameters.
+- **`test_dags.py`**: Ensures Airflow DAG DAG-integrity and operator parameters.
 - **`test_monitoring_assets.py`**: Validates Grafana dashboards, alert provisioning, and Trino metrics.
 - **`test_pipeline_e2e.py`**: Runs an end-to-end integration test (Bronze fixtures $\rightarrow$ Silver MERGE $\rightarrow$ `dbt build` of the Gold star schema $\rightarrow$ DQ Gates) on a local Spark session against throwaway **Polaris + SeaweedFS (S3)** containers, with dbt on a throwaway Trino attached to the same catalog (needs Docker; without Docker, the Spark tests use a local file-based Iceberg catalog and the gold tests skip). Spark fetches the Iceberg jars from Maven Central on first run.
 
@@ -566,12 +543,12 @@ python -m pytest tests -v
 
 ## 🔄 CI/CD & Container Image Publishing
 
-The project uses GitHub Actions workflows configured in [`.github/workflows/`](.github/workflows/):
+The project uses GitHub Actions workflows configured in [`.github/workflows/`](file:///d:/Projects/lakehouse_docker/.github/workflows/):
 
 | Workflow | Trigger | Description |
 |---|---|---|
-| **CI (`ci.yml`)** | Pull Requests, push to `dev`, manual dispatch | Runs `ruff`, `py_compile`, `check_spark_layout.py`, Airflow DAG validation, `docker compose config -q`, and builds all custom container images with GitHub Actions caching. |
-| **CD (`cd.yml`)** | Push to `master`, git tags (`v*`), manual dispatch | Executes CI validation, then builds and publishes images to GitHub Container Registry (**GHCR**): `ghcr.io/<owner>/lakehouse-{spark,airflow,fastapi,catalog-api,portal}`. |
+| **CI (`ci.yml`)** | Pull Requests, push to `dev`, manual dispatch | Runs `ruff`, `py_compile`, `check_spark_layout.py`, Airflow DAG validation, `docker compose config -q`, and builds container images with GitHub Actions caching. |
+| **CD (`cd.yml`)** | Push to `master`, git tags (`v*`), manual dispatch | Executes CI validation, then builds and publishes multi-architecture images to GitHub Container Registry (**GHCR**): `ghcr.io/<owner>/lakehouse-{spark,airflow,fastapi}`. |
 
 ### Running with Published GHCR Images
 
@@ -582,8 +559,6 @@ To deploy on a remote server using pre-built images without building locally:
 SPARK_IMAGE=ghcr.io/<owner>/lakehouse-spark:latest
 AIRFLOW_IMAGE=ghcr.io/<owner>/lakehouse-airflow:latest
 FASTAPI_IMAGE=ghcr.io/<owner>/lakehouse-fastapi:latest
-CATALOG_API_IMAGE=ghcr.io/<owner>/lakehouse-catalog-api:latest
-PORTAL_IMAGE=ghcr.io/<owner>/lakehouse-portal:latest
 
 # Pull and start without local build
 docker compose pull
@@ -599,30 +574,20 @@ lakehouse_docker/
 ├── .github/
 │   └── workflows/             # GitHub Actions CI/CD workflows (ci.yml, cd.yml)
 ├── airflow/
-│   ├── Dockerfile             # Custom Airflow image with Spark binaries & dbt venv
+│   ├── Dockerfile             # Custom Airflow image with Spark binaries & providers
 │   └── dags/                  # Airflow DAGs (medallion stages, monitoring, alerts)
 ├── api/
 │   ├── Dockerfile             # FastAPI container image
-│   ├── app.py                 # FastAPI SQL API, /health, & MiMo AI Chatbot
-│   ├── core/                  # Trino client, dynamic SQL filters, schema context & Chatbot
-│   └── sql/                   # Pre-built analytical SQL templates
-├── catalog-api/
-│   ├── Dockerfile             # Catalog API container image (PyIceberg + Trino)
-│   ├── app.py                 # Metadata, search, lineage, snapshots & properties API
-│   └── core/                  # Iceberg REST client, metadata store, lineage graph
-├── connectors/                # Templated Debezium PostgreSQL connectors + register-connectors.sh
-├── dbt/                       # Gold layer: dbt-trino project (models, tests, macros), bound to /opt/airflow/dbt
+│   ├── app.py                 # FastAPI application with MiMo AI Chatbot
+│   └── core/                  # Trino client & Chatbot LLM orchestrator
+├── connectors/                # Debezium PostgreSQL connector definitions (.json)
 ├── examples/                  # Host-side Iceberg clients: DuckDB + PyIceberg against Polaris
+├── dbt/                       # Gold layer: dbt-trino project (models, tests, macros), bound to /opt/airflow/dbt
 ├── grafana/
 │   ├── dashboards/            # Pre-provisioned Grafana dashboards (.json)
 │   └── provisioning/          # Datasource, dashboard & alert rule provisioning
-├── polaris/                   # init.sh: Polaris catalog, grants and namespaces (polaris-init + tests)
-├── portal/
-│   ├── Dockerfile             # Multi-stage Vite build + nginx reverse proxy (API_KEY injection)
-│   ├── nginx.conf             # Nginx template proxying /api/dashboard, /api/catalog and /api/chat
-│   └── src/                   # React SPA: Gold BI Dashboard, Catalog, Table Inspector, Lineage, SQL Editor, LakeBot
 ├── postgres/
-│   ├── init-databases.sh      # Initializes orders, airflow, polaris databases
+│   ├── init-databases.sh      # Initializes orders, airflow, metabase, polaris databases
 │   └── sql/                   # Schema + import SQL, mounted at postgres:/sql (used by seed-data.ps1)
 ├── scripts/
 │   ├── check_dags.py          # Verifies Airflow DAG structure and imports
@@ -632,12 +597,13 @@ lakehouse_docker/
 ├── spark/
 │   ├── Dockerfile             # Spark 4.0.4 + Iceberg 1.11.0 (Spark runtime + AWS bundle) image
 │   └── app/                   # Bound to /opt/spark/app (Live code)
-│       ├── common/            # Shared library: config, tables, transforms, writers, metrics, DQ
+│       ├── common/            # Shared library: config, tables, transforms, writers, DQ
 │       └── jobs/              # Individual Spark entrypoints (bronze, silver, ops: DQ + Iceberg maintenance)
 ├── tests/                     # Unit, integration, and E2E PySpark tests
+├── polaris/                   # init.sh: Polaris catalog, grants and namespaces (polaris-init + tests)
 ├── trino/                     # Trino configuration and the Iceberg catalog (lakehouse.properties → Polaris)
 ├── .env.example               # Environment variable template with default settings
-├── docker-compose.yml         # Primary orchestration manifest (core + apps profile)
+├── docker-compose.yml         # Primary orchestration manifest (12 services)
 └── README.md                  # System documentation
 ```
 
