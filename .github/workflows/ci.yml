@@ -36,7 +36,9 @@ jobs:
         run: find spark/app airflow/dags api catalog-api scripts -name '*.py' -exec python -m py_compile {} +
 
       - name: Spark layout (imports, job paths, table registry vs quality rules)
-        run: python scripts/check_spark_layout.py
+        run: |
+          pip install "pyyaml>=6"
+          python scripts/check_spark_layout.py
 
   tests:
     name: Pytest (unit + end-to-end on local Spark/Iceberg, Polaris catalog, dbt gold on Trino)
