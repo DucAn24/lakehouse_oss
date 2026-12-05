@@ -203,3 +203,118 @@ class TestDynamicSqlFilters:
         )
         filtered = build_dynamic_filters(base_sql, {"event_type": "PURCHASE"})
         assert filtered.endswith(") AS _base WHERE event_type = 'PURCHASE'")
+
+
+class TestGoldDashboardApi:
+    def test_dashboard_filters_endpoint(self, monkeypatch):
+        app_mod = _load_api_app(monkeypatch)
+        from fastapi.testclient import TestClient
+
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.description = [("value",)]
+        mock_cursor.fetchall.return_value = [("Southeast",)]
+        mock_conn.cursor.return_value = mock_cursor
+
+        with patch("trino.dbapi.connect", return_value=mock_conn):
+            tc = TestClient(app_mod.app)
+            resp = tc.get("/dashboard/filters")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert "date_bounds" in body
+        assert "olist" in body
+        assert "clickstream" in body
+
+    def test_dashboard_olist_and_clickstream_endpoints(self, monkeypatch):
+        app_mod = _load_api_app(monkeypatch)
+        from fastapi.testclient import TestClient
+
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.description = [("total_orders",), ("total_revenue",)]
+        mock_cursor.fetchall.return_value = [(42, 1250.5)]
+        mock_conn.cursor.return_value = mock_cursor
+
+        with patch("trino.dbapi.connect", return_value=mock_conn):
+            tc = TestClient(app_mod.app)
+            olist_resp = tc.get(
+                "/dashboard/olist",
+                params={"date_from": "2018-01-01", "region": "Southeast", "category": "health_beauty"},
+            )
+            click_resp = tc.get(
+                "/dashboard/clickstream",
+                params={"date_to": "2024-12-31", "country": "US", "device": "mobile"},
+            )
+
+        assert olist_resp.status_code == 200
+        assert olist_resp.json()["domain"] == "olist"
+        assert "queries" in olist_resp.json()
+        assert "execution_time_ms" in olist_resp.json()
+
+        assert click_resp.status_code == 200
+        assert click_resp.json()["domain"] == "clickstream"
+        assert "queries" in click_resp.json()
+        assert "execution_time_ms" in click_resp.json()
+
+    def test_dashboard_rejects_invalid_date_and_semicolon_filters(self, client):
+        bad_date = client.get("/dashboard/olist", params={"date_from": "2024/01/01"})
+        assert bad_date.status_code == 400
+
+        bad_filter = client.get("/dashboard/clickstream", params={"country": "US; DROP TABLE x"})
+        assert bad_filter.status_code == 400
+
+    def test_dashboard_requires_api_key_when_configured(self, authed_client):
+        assert authed_client.get("/dashboard/olist").status_code == 401
+        assert authed_client.get("/dashboard/clickstream").status_code == 401
+        assert authed_client.get("/dashboard/filters").status_code == 401
+
+    def test_dashboard_queries_cover_all_gold_models_and_pass_sql_safety(self, monkeypatch):
+        import re
+        from pathlib import Path
+
+        _load_api_app(monkeypatch)
+        from core.dashboard import build_clickstream_queries, build_olist_queries
+        from core.database import is_safe_query
+
+        spark_app = str(Path(__file__).resolve().parents[1] / "spark" / "app")
+        if spark_app not in sys.path:
+            sys.path.insert(0, spark_app)
+        from common.tables import TABLES
+
+        gold_tables = set(TABLES["gold"].values())
+
+        olist_qs = build_olist_queries(
+            date_from="2017-01-01",
+            date_to="2018-12-31",
+            region="Southeast",
+            category="bed_bath_table",
+            status_category="COMPLETED",
+        )
+        click_qs = build_clickstream_queries(
+            date_from="2023-01-01",
+            date_to="2024-12-31",
+            country="Brazil",
+            device="desktop",
+            traffic_source="organic",
+        )
+
+        all_sql = list(olist_qs.values()) + list(click_qs.values())
+        referenced = set()
+        for sql in all_sql:
+            ok, reason = is_safe_query(sql)
+            assert ok, f"Dashboard SQL failed is_safe_query ({reason}): {sql}"
+            tables_in_query = set(re.findall(r"lakehouse\.\w+\.\w+", sql))
+            assert tables_in_query <= gold_tables, f"Non-gold table referenced: {tables_in_query - gold_tables}"
+            referenced |= tables_in_query
+
+        assert referenced == gold_tables, f"Unreferenced gold models: {gold_tables - referenced}"
+
+    def test_metabase_removed_from_compose(self):
+        from pathlib import Path
+        import yaml
+
+        compose_path = Path(__file__).resolve().parents[1] / "docker-compose.yml"
+        compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+        assert "metabase" not in compose["services"]
+        assert "portal" in compose["services"]

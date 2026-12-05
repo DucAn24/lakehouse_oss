@@ -9,7 +9,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
-from core import execute_sql_with_filters, get_sql_schema, execute_raw_query
+from core import (
+    execute_sql_with_filters,
+    get_sql_schema,
+    execute_raw_query,
+    get_dashboard_filters,
+    get_olist_dashboard,
+    get_clickstream_dashboard,
+)
 from core.chatbot import get_chatbot
 from config import get_available_sql_files, validate_sql_file_exists
 
@@ -100,6 +107,80 @@ async def execute_sql_direct(request: SqlExecuteRequest):
     except Exception:
         logger.exception("SQL execution failed")
         raise HTTPException(status_code=500, detail="Query execution failed.")
+
+
+# Gold-layer BI Dashboard endpoints
+@app.get("/dashboard/filters", dependencies=[Depends(verify_api_key)])
+async def dashboard_filters():
+    """Return available Gold-layer dimension filter options and date bounds."""
+    try:
+        return get_dashboard_filters()
+    except Exception:
+        logger.exception("Dashboard filters query failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Gold layer tables are unavailable. Run lakehouse_etl_pipeline first.",
+        )
+
+
+@app.get("/dashboard/olist", dependencies=[Depends(verify_api_key)])
+async def dashboard_olist(
+    date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD"),
+    date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD"),
+    region: Optional[str] = Query(None, description="Customer region"),
+    category: Optional[str] = Query(None, description="English product category"),
+    status_category: Optional[str] = Query(None, description="Order status category"),
+):
+    """Aggregate Olist Marketplace star-schema metrics from lakehouse.gold.*."""
+    try:
+        start = time.time()
+        payload = get_olist_dashboard(
+            date_from=date_from,
+            date_to=date_to,
+            region=region,
+            category=category,
+            status_category=status_category,
+        )
+        payload["execution_time_ms"] = round((time.time() - start) * 1000)
+        return payload
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        logger.exception("Olist dashboard query failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Failed to query Olist Gold models. Ensure Trino is up and dbt Gold tables are built.",
+        )
+
+
+@app.get("/dashboard/clickstream", dependencies=[Depends(verify_api_key)])
+async def dashboard_clickstream(
+    date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD"),
+    date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD"),
+    country: Optional[str] = Query(None, description="Customer country"),
+    device: Optional[str] = Query(None, description="Device type"),
+    traffic_source: Optional[str] = Query(None, description="Traffic source"),
+):
+    """Aggregate Clickstream Storefront star-schema metrics from lakehouse.gold.*."""
+    try:
+        start = time.time()
+        payload = get_clickstream_dashboard(
+            date_from=date_from,
+            date_to=date_to,
+            country=country,
+            device=device,
+            traffic_source=traffic_source,
+        )
+        payload["execution_time_ms"] = round((time.time() - start) * 1000)
+        return payload
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        logger.exception("Clickstream dashboard query failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Failed to query Clickstream Gold models. Ensure Trino is up and dbt Gold tables are built.",
+        )
 
 
 

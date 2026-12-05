@@ -5,7 +5,7 @@ Docker Compose lakehouse: Postgres CDC (Debezium/Kafka) and Olist/clickstream da
 ## Stack
 
 - `docker-compose.yml` defines everything. Service names double as hostnames in code: `postgres`, `kafka`, `connect`, `trino`, `spark-master`, `airflow`, `s3`, `polaris`.
-- Core stack by default; `--profile apps` adds metabase, grafana, kafka-ui, fastapi, catalog-api, portal, polaris-console (:8088, built from apache/polaris-tools at a pinned commit).
+- Core stack by default; `--profile apps` adds grafana, kafka-ui, fastapi, catalog-api, portal, polaris-console (:8088, built from apache/polaris-tools at a pinned commit).
 - **Object storage**: SeaweedFS (`weed mini`, service `s3`, S3 API `http://s3:8333`, admin UI :23646). Keys `S3_ACCESS_KEY/S3_SECRET_KEY` in `.env`; bucket `lakehouse` is created from `S3_BUCKET` at startup. Clients only see a generic S3 endpoint + `AWS_*` keys, so swapping the backend touches the `s3` service and `tests/iceberg_lake.py` only.
 - **Table format + catalog**: Apache Iceberg (spec v2) in one Polaris REST catalog `lakehouse` (service `polaris`, :8181; metadata in Postgres db `polaris`), shared by Spark, Trino/dbt, catalog-api (PyIceberg) and host clients (`examples/`: DuckDB, PyIceberg). The Trino catalog is also named `lakehouse` (`trino/catalog/lakehouse.properties`), so `lakehouse.<layer>.<table>` works in every engine; there is no registration step.
 - **Versions**: Spark 4.0.4 with `iceberg-spark-runtime-4.0_2.13` + `iceberg-aws-bundle` 1.11.0 + `org.postgresql:postgresql:42.7.4` (for direct JDBC ingestion). The package list lives in `spark/Dockerfile`, `airflow/Dockerfile` and `spark_submit_defaults.py`: keep the three in sync.
@@ -63,12 +63,12 @@ dbt-trino, pins in `dbt/requirements.txt`, installed in a separate venv `/opt/db
 
 ## Apps (`api/`, `catalog-api/`, `portal/`, `--profile apps`)
 
-- **Chatbot & SQL API (`api/`)**: unauthenticated `GET /health`; all other routes enforce `X-API-Key` when `API_KEY` is set. Dynamic SQL templates (`/api/v1/{name}`) wrap `base_sql` as a subquery before applying filters.
+- **Chatbot, SQL & Dashboard API (`api/`)**: unauthenticated `GET /health`; all other routes enforce `X-API-Key` when `API_KEY` is set. Dynamic SQL templates (`/api/v1/{name}`) wrap `base_sql` as a subquery before applying filters; Gold star-schema BI endpoints (`/dashboard/{filters,olist,clickstream}`, `core/dashboard.py`) run concurrent Trino queries across all 14 `lakehouse.gold.*` models.
   - The chatbot schema prompt is built at runtime by `core/schema_context.py` (Trino `DESCRIBE` + descriptions/FKs from `dbt/models/*.yml`, mounted read-only at `/dbt/models`; cached 10 min), so a new gold model needs no prompt edit.
   - `run_select_query` validates with `EXPLAIN (TYPE VALIDATE)` and returns Trino's error plus the real columns so the model can self-correct (3 failures per request, then it stops).
   - `/chat` returns `queries` (sql, rows, chart hint from `core/charts.py`) next to the text; the UI renders SQL/chart/table from them.
 - **Catalog API (`catalog-api/`)**: PyIceberg + Trino metadata service (`GET /health` open, rest protected by `API_KEY`). Reads `total-records` from Iceberg snapshot summaries for bronze/silver/gold row counts; builds lineage from `_BRONZE_TOPICS`, `_BRONZE_TO_SILVER_LOOKUPS`, and dbt `ref()`/`source()`.
-- **Portal (`portal/`)**: React/Vite SPA served by nginx. Nginx injects `X-API-Key` from `API_KEY` via template (`NGINX_ENVSUBST_FILTER="^API_KEY$"`) so the key never reaches browser JS. Includes backend column search, SQL Editor (persistent history, limit selector, pagination, CSV export), Iceberg snapshot time-travel links (`FOR VERSION AS OF`), and LakeBot (`marked` safe markdown + Chart.js).
+- **Portal (`portal/`)**: React/Vite SPA served by nginx. Nginx injects `X-API-Key` from `API_KEY` via template (`NGINX_ENVSUBST_FILTER="^API_KEY$"`) so the key never reaches browser JS. Includes interactive Gold Layer BI Dashboard (`DashboardPage.jsx`, Chart.js over `lakehouse.gold.*` with cross-filters and SQL drill-downs), backend column search, SQL Editor (persistent history, limit selector, pagination, CSV export), Iceberg snapshot time-travel links (`FOR VERSION AS OF`), and LakeBot (`marked` safe markdown + Chart.js).
 
 ## Verify
 
