@@ -19,11 +19,11 @@
     "publication.autocreate.mode": "all_tables",
 
     "snapshot.mode": "initial",
-    "snapshot.fetch.size": "20000",
-    "snapshot.max.threads": "8",
+    "snapshot.fetch.size": "5000",
+    "snapshot.max.threads": "2",
 
-    "max.batch.size": "2048",
-    "max.queue.size": "8192",
+    "max.batch.size": "1024",
+    "max.queue.size": "4096",
 
     "decimal.handling.mode": "string",
     "time.precision.mode": "connect",

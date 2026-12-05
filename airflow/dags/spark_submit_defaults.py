@@ -44,9 +44,14 @@ OPS_JOBS = f"{JOBS_DIR}/ops"
 # ---------------------------------------------------------------------------
 SPARK_CONF = {
     "spark.driver.host": socket.gethostbyname(socket.gethostname()),
-    "spark.driver.memory": os.environ.get("SPARK_DRIVER_MEMORY", "512m"),
-    "spark.executor.memory": os.environ.get("SPARK_EXECUTOR_MEMORY", "1500m"),
-    "spark.driver.maxResultSize": os.environ.get("SPARK_DRIVER_MAX_RESULT_SIZE", "256m"),
+    "spark.driver.memory": os.environ.get("SPARK_DRIVER_MEMORY", "384m"),
+    "spark.executor.memory": os.environ.get("SPARK_EXECUTOR_MEMORY", "1024m"),
+    "spark.driver.maxResultSize": os.environ.get("SPARK_DRIVER_MAX_RESULT_SIZE", "128m"),
+    "spark.sql.shuffle.partitions": os.environ.get("SPARK_SHUFFLE_PARTITIONS", "8"),
+    "spark.memory.fraction": os.environ.get("SPARK_MEMORY_FRACTION", "0.6"),
+    "spark.ui.enabled": os.environ.get("SPARK_UI_ENABLED", "false"),
+    "spark.driver.extraJavaOptions": "-XX:+UseG1GC -XX:+UseStringDeduplication",
+    "spark.executor.extraJavaOptions": "-XX:+UseG1GC -XX:+UseStringDeduplication",
     "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
     "spark.sql.parquet.datetimeRebaseModeInWrite": "CORRECTED",
     "spark.sql.parquet.int96RebaseModeInWrite": "CORRECTED",
@@ -75,6 +80,7 @@ SPARK_ENV_VARS = {
     "TRINO_PORT": os.environ.get("TRINO_PORT", "8080"),
     "TRINO_USER": os.environ.get("TRINO_USER", "admin"),
     "KAFKA_BROKER": os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"),
+    "SPARK_SHUFFLE_PARTITIONS": os.environ.get("SPARK_SHUFFLE_PARTITIONS", "8"),
     # Source database credentials for JDBC ingestion (${VAR}s of spark/app/metadata/connections.yml)
     "POSTGRES_USER": os.environ.get("POSTGRES_USER", "postgres"),
     "POSTGRES_PASSWORD": os.environ.get("POSTGRES_PASSWORD", ""),

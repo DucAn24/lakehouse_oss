@@ -25,11 +25,18 @@ RUN pip install --no-cache-dir apache-airflow-providers-apache-spark
 # Resolve and download the --packages jars at build time into the image's Ivy cache
 # (~/.ivy2.5.2), so tasks start without hitting Maven Central. `--version` exits before
 # resolving, so run a no-op script instead. Keep this list in sync with spark_submit_defaults.py.
+# Retry on transient Maven Central / Ivy resolution errors.
 RUN echo pass > /tmp/noop.py && \
-    spark-submit --master local[1] \
-    --packages org.apache.iceberg:iceberg-spark-runtime-4.0_2.13:1.11.0,org.apache.iceberg:iceberg-aws-bundle:1.11.0,org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.4,org.postgresql:postgresql:42.7.4,org.apache.hadoop:hadoop-aws:3.4.1 \
-    /tmp/noop.py && \
-    rm /tmp/noop.py
+    for attempt in 1 2 3; do \
+      spark-submit --master local[1] \
+        --packages org.apache.iceberg:iceberg-spark-runtime-4.0_2.13:1.11.0,org.apache.iceberg:iceberg-aws-bundle:1.11.0,org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.4,org.postgresql:postgresql:42.7.4,org.apache.hadoop:hadoop-aws:3.4.1 \
+        /tmp/noop.py && break; \
+      if [ "$attempt" -eq 3 ]; then rm -f /tmp/noop.py; exit 1; fi; \
+      echo "Maven resolve failed (attempt $attempt/3), clearing Ivy cache and retrying in 10s..." >&2; \
+      rm -rf ~/.ivy2.5.2/cache ~/.ivy2.5.2/jars; \
+      sleep 10; \
+    done && \
+    rm -f /tmp/noop.py
 
 # Copy Airflow dags and config
 COPY airflow/dags /opt/airflow/dags

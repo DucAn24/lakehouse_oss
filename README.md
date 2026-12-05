@@ -312,7 +312,13 @@ A modern single-page web portal running on port `3002` under the `apps` profile 
 ### Prerequisites
 
 - **Docker Desktop** with **WSL2** backend enabled (Windows) or native Docker Engine (Linux/macOS).
-- **RAM Allocation**: Minimum **8 GB RAM** assigned to Docker/WSL2 (core pipeline requires ~7–8 GB; adding `--profile apps` requires ~10–11 GB).
+- **RAM Allocation**: Tuned to run comfortably on a **16 GB laptop with 9 GB RAM assigned to Docker/WSL2** (core pipeline limits total ~6.6 GB, ~3–4.5 GB live RSS; adding all `--profile apps` services totals ~8.75 GB limits, ~6.5–7.5 GB peak RSS). On Windows, adding `autoMemoryReclaim=gradual` and `swap=4GB` to `%USERPROFILE%\.wslconfig` helps WSL2 return idle cache to Windows:
+  ```ini
+  [wsl2]
+  memory=9GB
+  swap=4GB
+  autoMemoryReclaim=gradual
+  ```
 - **PowerShell** (Windows) or **Bash** (Linux/macOS).
 - Git.
 
@@ -381,17 +387,23 @@ docker compose exec trino trino --catalog lakehouse --schema silver --execute 'S
 
 ### Enabling the BI & Application Tier
 
-To launch Metabase, Grafana, Kafka UI, and the FastAPI Chatbot:
+Launch either all application services (`apps`) or only the lightweight groups you need (recommended on 8–9 GB Docker setups):
 
 ```powershell
-# Start all application services
+# Lightweight combos (start only what you need)
+docker compose --profile portal up -d                         # Data Portal + Catalog API + LakeBot (~640 MB)
+docker compose --profile portal --profile monitoring up -d    # + Grafana dashboards & alerts (+256 MB)
+docker compose --profile admin up -d                          # Kafka UI + Polaris Console (~384 MB)
+docker compose --profile bi up -d                             # Metabase BI (~896 MB)
+
+# Or start all application services at once
 docker compose --profile apps up -d
 
 # Check applications status
 docker compose --profile apps ps
 
 # To free up RAM during heavy Spark processing, stop apps anytime:
-docker compose --profile apps stop metabase grafana kafka-ui fastapi polaris-console
+docker compose --profile apps stop metabase grafana kafka-ui fastapi catalog-api portal polaris-console
 ```
 
 Access Grafana at **[http://localhost:3001](http://localhost:3001)** (`admin` / `admin`) and explore the **Lakehouse Overview** and **Pipeline Monitoring** dashboards under the *Lakehouse* folder!
