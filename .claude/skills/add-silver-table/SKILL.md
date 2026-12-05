@@ -10,7 +10,6 @@ Checklist (all required):
 4. Add the task in the Airflow DAG (path via `SILVER_JOBS` in `spark_submit_defaults.py`).
 5. Bronze fixture in `tests/bronze_fixtures.py` (e2e fails without one).
 6. Add the source to `dbt/models/sources.yml` if gold will read it.
-7. If the job joins a bronze lookup table that has no 1:1 silver table (like `olist_geolocation`), add it to `_BRONZE_TO_SILVER_LOOKUPS` in `catalog-api/core/lineage.py`.
-8. Run the `verify` skill.
+7. Run the `verify` skill.
 
 No catalog registration step: the table exists in Polaris (and so in Trino) once the job writes it.

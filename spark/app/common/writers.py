@@ -15,14 +15,12 @@ from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql.functions import col, lit, sum as spark_sum, when, xxhash64
 
 from common.catalog import create_or_replace
-from common.metadata import SILVER_METADATA_COLUMNS
 from common.metrics import record_metric
 
 logger = logging.getLogger(__name__)
 
-# Technical metadata columns excluded from MERGE change detection so reruns with no
-# business-column changes are no-ops and preserve the row's original audit timestamp/batch.
-AUDIT_COLUMNS = SILVER_METADATA_COLUMNS
+# Columns that change on every run without the row's content changing; excluded from change detection.
+AUDIT_COLUMNS = ("processed_at",)
 
 
 def _signature(df: DataFrame) -> list[tuple[str, str]]:

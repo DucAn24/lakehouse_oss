@@ -1,20 +1,12 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { catalogAPI } from '../api'
 
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString())
 
 export default function Snapshots({ layer, table }) {
-  const navigate = useNavigate()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-
-  const openTimeTravel = (snapshotId) => {
-    const fqTable = data?.table || `lakehouse.${layer}.${table}`
-    const query = `SELECT * FROM ${fqTable} FOR VERSION AS OF ${snapshotId} LIMIT 50`
-    navigate(`/sql?sql=${encodeURIComponent(query)}`)
-  }
 
   useEffect(() => {
     setLoading(true)
@@ -54,7 +46,6 @@ export default function Snapshots({ layer, table }) {
             <th>Total Records</th>
             <th>Files</th>
             <th>Snapshot ID</th>
-            <th>Time Travel</th>
           </tr>
         </thead>
         <tbody>
@@ -70,15 +61,6 @@ export default function Snapshots({ layer, table }) {
               <td>{fmt(s.total_records)}</td>
               <td>{fmt(s.total_files)}</td>
               <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>{s.snapshot_id}</td>
-              <td>
-                <button
-                  className="copy-btn"
-                  onClick={() => openTimeTravel(s.snapshot_id)}
-                  title="Open time-travel query in SQL Editor"
-                >
-                  ⏱ Query
-                </button>
-              </td>
             </tr>
           ))}
         </tbody>

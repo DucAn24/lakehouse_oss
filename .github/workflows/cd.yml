@@ -3,7 +3,7 @@ name: CD
 # Publish the custom images to GitHub Container Registry after CI passes:
 #   master   -> :master, :sha-<short>, :latest
 #   tag v*   -> :1.2.3, :1.2, :sha-<short>
-# Deploy with: set SPARK_IMAGE / AIRFLOW_IMAGE / FASTAPI_IMAGE / CATALOG_API_IMAGE / PORTAL_IMAGE in .env, then
+# Deploy with: set SPARK_IMAGE / AIRFLOW_IMAGE / FASTAPI_IMAGE in .env, then
 #   docker compose pull && docker compose up -d --no-build
 
 on:
@@ -45,12 +45,6 @@ jobs:
           - name: fastapi
             context: api
             dockerfile: api/Dockerfile
-          - name: catalog-api
-            context: catalog-api
-            dockerfile: catalog-api/Dockerfile
-          - name: portal
-            context: portal
-            dockerfile: portal/Dockerfile
     steps:
       - uses: actions/checkout@v7
 

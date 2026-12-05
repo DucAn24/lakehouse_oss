@@ -2,33 +2,23 @@
 # E-Commerce & Clickstream Lakehouse — Docker Compose
 # ==========================================
 # Converted from Helm chart (helm/lakehouse) to Docker Compose.
-# Tuned to fit a 16 GB laptop with ~9 GB RAM assigned to Docker/WSL2:
-#   docker compose up -d                                        → core ETL stack (~6.6 GB limits, ~3–4.5 GB live)
-#   docker compose --profile portal up -d                       → core + Data Portal, Catalog API, LakeBot (~7.3 GB limits)
-#   docker compose --profile portal --profile monitoring up -d  → adds Grafana (~7.5 GB limits)
-#   docker compose --profile apps up -d                         → core + all apps incl. Data Portal, Grafana, Kafka UI, Polaris Console (~7.9 GB limits)
-# Granular profiles: `portal`, `monitoring`, `admin` (kafka-ui, polaris-console), or `apps` (all).
+#   docker compose up -d                  → core ETL stack (Postgres, SeaweedFS S3, Kafka, Debezium, Polaris, Trino, Spark, Airflow)
+#   docker compose --profile apps up -d   → adds Metabase, Grafana, Kafka UI, FastAPI chatbot, Catalog API, Portal, Polaris Console
 # Tables: Apache Iceberg; catalog: Apache Polaris (Iceberg REST) named `lakehouse`, shared by Spark, Trino, PyIceberg, DuckDB...
 # Environment variables loaded from .env (copy from .env.example).
 # ==========================================
 
-x-logging: &default-logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "2"
-
 x-common-env: &common-env
   POSTGRES_USER: ${POSTGRES_USER:-postgres}
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-123456}
   POSTGRES_DB: ${POSTGRES_DB:-orders}
   AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-admin}
-  AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+  AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-password123}
   AWS_REGION: ${AWS_REGION:-us-east-1}
   S3_ENDPOINT: http://s3:8333
   POLARIS_URI: http://polaris:8181/api/catalog
   POLARIS_CLIENT_ID: ${POLARIS_ROOT_CLIENT_ID:-root}
-  POLARIS_CLIENT_SECRET: ${POLARIS_ROOT_CLIENT_SECRET:?Set POLARIS_ROOT_CLIENT_SECRET in .env}
+  POLARIS_CLIENT_SECRET: ${POLARIS_ROOT_CLIENT_SECRET:-s3cr3t}
   ICEBERG_CATALOG: lakehouse
   KAFKA_BROKER: kafka:9092
   KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -44,7 +34,7 @@ x-polaris-db-env: &polaris-db-env
   POLARIS_PERSISTENCE_RELATIONAL_JDBC_DATABASE_TYPE: postgresql
   QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres:5432/polaris
   QUARKUS_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
-  QUARKUS_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  QUARKUS_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-123456}
 
 x-spark-image: &spark-image
   build: ./spark
@@ -54,38 +44,20 @@ services:
   # ================== 01. DATA TIER ==================
   postgres:
     image: postgres:15-alpine
-    command:
-      - postgres
-      - -c
-      - wal_level=logical
-      - -c
-      - shared_buffers=96MB
-      - -c
-      - effective_cache_size=192MB
-      - -c
-      - work_mem=4MB
-      - -c
-      - maintenance_work_mem=32MB
-      - -c
-      - wal_buffers=4MB
-      - -c
-      - max_wal_size=256MB
-      - -c
-      - checkpoint_completion_target=0.9
+    command: ["postgres", "-c", "wal_level=logical"]
     environment: *common-env
-    ports: ["127.0.0.1:5432:5432"]
+    ports: ["5432:5432"]
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
       - ./postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
-      - ${DATASET_DIR:-./dataset}:/data:ro
+      - ${DATASET_DIR:-../dataset}:/data:ro
       - ./postgres/sql:/sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h localhost -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 20
-    logging: *default-logging
-    mem_limit: ${POSTGRES_MEM_LIMIT:-384m}
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
     restart: unless-stopped
 
   # S3 storage = SeaweedFS (`weed mini`: master + volume + filer + S3 in one container).
@@ -95,13 +67,11 @@ services:
     command: ["mini", "-dir=/data"]
     environment:
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-admin}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-password123}
       # Single bucket for the entire lakehouse: Polaris places tables at s3://lakehouse/<namespace>/<table>
       S3_BUCKET: lakehouse
-      GOMEMLIMIT: ${S3_GOMEMLIMIT:-192MiB}
-      GOGC: "50"
     # S3 API, Admin UI (do not publish SeaweedFS 8181: conflicts with Polaris port)
-    ports: ["127.0.0.1:8333:8333", "127.0.0.1:23646:23646"]
+    ports: ["8333:8333", "23646:23646"]
     volumes:
       - ./data/s3:/data
     healthcheck:
@@ -109,8 +79,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
-    logging: *default-logging
-    mem_limit: ${S3_MEM_LIMIT:-256m}
+    mem_limit: ${S3_MEM_LIMIT:-512m}
     restart: unless-stopped
 
   kafka:
@@ -129,12 +98,9 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-      KAFKA_NUM_NETWORK_THREADS: "2"
-      KAFKA_NUM_IO_THREADS: "2"
-      KAFKA_LOG_SEGMENT_BYTES: "67108864"
-      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms128m -Xmx384m}
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms256m -Xmx512m}
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
-    ports: ["127.0.0.1:29092:29092"]
+    ports: ["29092:29092"]
     volumes:
       - ./data/kafka:/var/lib/kafka/data
     healthcheck:
@@ -142,8 +108,7 @@ services:
       interval: 10s
       timeout: 10s
       retries: 20
-    logging: *default-logging
-    mem_limit: ${KAFKA_MEM_LIMIT:-640m}
+    mem_limit: ${KAFKA_MEM_LIMIT:-1g}
     restart: unless-stopped
 
   # ================== 02. PROCESSING TIER ==================
@@ -160,8 +125,8 @@ services:
       VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
       KEY_CONVERTER_SCHEMAS_ENABLE: "false"
       ENABLE_DEBEZIUM_SCRIPTING: "false"
-      HEAP_OPTS: ${CONNECT_HEAP_OPTS:--Xms128m -Xmx384m}
-    ports: ["127.0.0.1:8083:8083"]
+      HEAP_OPTS: ${CONNECT_HEAP_OPTS:--Xms256m -Xmx512m}
+    ports: ["8083:8083"]
     depends_on:
       kafka: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -170,17 +135,13 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
-    logging: *default-logging
-    mem_limit: ${CONNECT_MEM_LIMIT:-640m}
+    mem_limit: ${CONNECT_MEM_LIMIT:-1g}
     restart: unless-stopped
 
   connect-init:
     image: curlimages/curl:latest
     environment:
       CONNECT_URL: http://connect:8083
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${POSTGRES_DB:-orders}
     volumes:
       - ./connectors:/connectors:ro
     depends_on:
@@ -195,7 +156,7 @@ services:
     environment:
       PGHOST: postgres
       PGUSER: ${POSTGRES_USER:-postgres}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-123456}
       PGDATABASE: ${POSTGRES_DB:-orders}
     depends_on:
       postgres: { condition: service_healthy }
@@ -210,17 +171,14 @@ services:
 
   polaris-bootstrap:
     image: apache/polaris-admin-tool:${POLARIS_VERSION:-1.7.0}
-    environment:
-      <<: *polaris-db-env
-      JAVA_OPTS_APPEND: ${POLARIS_BOOTSTRAP_JAVA_OPTS:--Xms64m -Xmx192m}
+    environment: *polaris-db-env
     # Idempotent: skips if realm is already bootstrapped (root credentials preserved)
     command:
       - bootstrap
       - --realm=POLARIS
-      - --credential=POLARIS,${POLARIS_ROOT_CLIENT_ID:-root},${POLARIS_ROOT_CLIENT_SECRET:?Set POLARIS_ROOT_CLIENT_SECRET in .env}
+      - --credential=POLARIS,${POLARIS_ROOT_CLIENT_ID:-root},${POLARIS_ROOT_CLIENT_SECRET:-s3cr3t}
     depends_on:
       polaris-db-init: { condition: service_completed_successfully }
-    mem_limit: 384m
     restart: "no"
 
   polaris:
@@ -230,17 +188,16 @@ services:
       POLARIS_REALM_CONTEXT_REALMS: POLARIS
       QUARKUS_OTEL_SDK_DISABLED: "true"
       polaris.readiness.ignore-severe-issues: "true"
-      JAVA_OPTS_APPEND: ${POLARIS_JAVA_OPTS:--Xms96m -Xmx256m -XX:MaxMetaspaceSize=128m -XX:+UseG1GC -XX:+UseStringDeduplication -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30}
       # Polaris writes metadata.json to S3 directly using these keys (catalog endpointInternal)
       AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-admin}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-password123}
       # Polaris Console (profile apps) calls the API directly from the browser
       QUARKUS_HTTP_CORS_ENABLED: "true"
       QUARKUS_HTTP_CORS_ORIGINS: http://localhost:8088
       QUARKUS_HTTP_CORS_METHODS: GET,POST,PUT,DELETE,PATCH,HEAD,OPTIONS
       QUARKUS_HTTP_CORS_HEADERS: "*"
-    ports: ["127.0.0.1:8181:8181", "127.0.0.1:8182:8182"]
+    ports: ["8181:8181", "8182:8182"]
     depends_on:
       polaris-bootstrap: { condition: service_completed_successfully }
       s3: { condition: service_healthy }
@@ -250,8 +207,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 10s
-    logging: *default-logging
-    mem_limit: ${POLARIS_MEM_LIMIT:-448m}
+    mem_limit: ${POLARIS_MEM_LIMIT:-768m}
     restart: unless-stopped
 
   # Create catalog `lakehouse`, grants, and bronze/silver/gold/monitoring namespaces (idempotent)
@@ -268,15 +224,13 @@ services:
   trino:
     image: trinodb/trino:483
     environment: *common-env  # lakehouse.properties reads Polaris/S3 keys from env vars (ENV:...)
-    ports: ["127.0.0.1:8081:8080"]
+    ports: ["8081:8080"]
     volumes:
       - ./trino/config.properties:/etc/trino/config.properties:ro
-      - ./trino/jvm.config:/etc/trino/jvm.config:ro
       - ./trino/catalog/lakehouse.properties:/etc/trino/catalog/lakehouse.properties:ro
     depends_on:
       polaris-init: { condition: service_completed_successfully }
-    logging: *default-logging
-    mem_limit: ${TRINO_MEM_LIMIT:-1024m}
+    mem_limit: ${TRINO_MEM_LIMIT:-1500m}
     restart: unless-stopped
 
   # ================== 03. SPARK TIER ==================
@@ -288,13 +242,10 @@ services:
       <<: *common-env
       SPARK_MODE: master
       SPARK_MASTER_PORT: "7077"
-      SPARK_DAEMON_MEMORY: ${SPARK_DAEMON_MEMORY:-192m}
-      SPARK_DAEMON_JAVA_OPTS: "-XX:+UseG1GC -XX:+UseStringDeduplication"
-    ports: ["127.0.0.1:8080:8080"]
+    ports: ["8080:8080"]
     volumes:
       - ./spark/app:/opt/spark/app
-    logging: *default-logging
-    mem_limit: ${SPARK_MASTER_MEM_LIMIT:-320m}
+    mem_limit: ${SPARK_MASTER_MEM_LIMIT:-768m}
     restart: unless-stopped
 
   spark-worker:
@@ -305,16 +256,13 @@ services:
       SPARK_MODE: worker
       SPARK_MASTER_URL: spark://spark-master:7077
       SPARK_MASTER_PORT: "7077"
-      SPARK_DAEMON_MEMORY: ${SPARK_DAEMON_MEMORY:-192m}
-      SPARK_DAEMON_JAVA_OPTS: "-XX:+UseG1GC -XX:+UseStringDeduplication"
       SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
-      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-1280m}
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-2g}
     volumes:
       - ./spark/app:/opt/spark/app
     depends_on:
       - spark-master
-    logging: *default-logging
-    mem_limit: ${SPARK_WORKER_MEM_LIMIT:-1664m}
+    mem_limit: ${SPARK_WORKER_MEM_LIMIT:-2500m}
     restart: unless-stopped
 
   # ================== 04. AIRFLOW TIER ==================
@@ -331,37 +279,22 @@ services:
         airflow users create -u airflow -p airflow -f Airflow -l Admin -r Admin -e airflow@example.com || true
         airflow api-server -p 8080 &
         airflow dag-processor &
-        if [ "$${AIRFLOW_ENABLE_TRIGGERER:-false}" = "true" ]; then
-          airflow triggerer &
-        fi
+        airflow triggerer &
         exec airflow scheduler
     environment:
       <<: *common-env
-      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/airflow
-      AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_SIZE: "2"
-      AIRFLOW__DATABASE__SQL_ALCHEMY_MAX_OVERFLOW: "3"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-123456}@postgres:5432/airflow
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
-      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?Set AIRFLOW_FERNET_KEY in .env}
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
       AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
-      AIRFLOW__CORE__PARALLELISM: ${AIRFLOW_PARALLELISM:-2}
-      AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: ${AIRFLOW_MAX_ACTIVE_TASKS:-1}
-      AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG: "1"
-      AIRFLOW__API__WORKERS: "1"
-      AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: "1"
-      AIRFLOW__DAG_PROCESSOR__MIN_FILE_PROCESS_INTERVAL: "60"
-      AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "60"
       AIRFLOW_CONN_SPARK_DEFAULT: spark://spark-master:7077
-      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "False"
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "True"
       AIRFLOW__WEBSERVER__WEB_SERVER_MASTER_TIMEOUT: "300"
-      AIRFLOW_ENABLE_TRIGGERER: ${AIRFLOW_ENABLE_TRIGGERER:-false}
-      SPARK_EXECUTOR_MEMORY: ${SPARK_EXECUTOR_MEMORY:-1024m}
-      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-384m}
-      SPARK_DRIVER_MAX_RESULT_SIZE: ${SPARK_DRIVER_MAX_RESULT_SIZE:-128m}
-      SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS:-8}
-      DBT_THREADS: ${DBT_THREADS:-1}
+      SPARK_EXECUTOR_MEMORY: ${SPARK_EXECUTOR_MEMORY:-1500m}
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-512m}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
-    ports: ["127.0.0.1:8084:8080"]
+    ports: ["8084:8080"]
     volumes:
       - ./airflow/dags:/opt/airflow/dags
       - ./spark/app:/opt/spark/app
@@ -370,24 +303,37 @@ services:
       postgres: { condition: service_healthy }
       spark-master: { condition: service_started }
       polaris-init: { condition: service_completed_successfully }
-    logging: *default-logging
-    mem_limit: ${AIRFLOW_MEM_LIMIT:-1408m}
+    mem_limit: ${AIRFLOW_MEM_LIMIT:-2g}
     restart: unless-stopped
 
-  # ================== 05. APPS TIER (profiles: apps | portal | monitoring | admin) ==================
+  # ================== 05. APPS TIER (profile: apps) ==================
+  metabase:
+    image: metabase/metabase:latest
+    profiles: ["apps"]
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: metabase
+      MB_DB_PORT: "5432"
+      MB_DB_USER: ${POSTGRES_USER:-postgres}
+      MB_DB_PASS: ${POSTGRES_PASSWORD:-123456}
+      MB_DB_HOST: postgres
+    ports: ["3000:3000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    mem_limit: ${METABASE_MEM_LIMIT:-1500m}
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:latest
-    profiles: ["apps", "monitoring"]
+    profiles: ["apps"]
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_INSTALL_PLUGINS: trino-datasource 1.2.0
-      GOMEMLIMIT: ${GRAFANA_GOMEMLIMIT:-192MiB}
-      GOGC: "50"
       # Slack-compatible webhook for alert rules; the default is a dead address so provisioning
       # still loads and alerts are only visible in the Grafana UI
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://127.0.0.1:9/alert-webhook-not-configured}
-    ports: ["127.0.0.1:3001:3000"]
+    ports: ["3001:3000"]
     volumes:
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
@@ -396,78 +342,62 @@ services:
       - ./data/grafana:/var/lib/grafana
     depends_on:
       - trino
-    logging: *default-logging
-    mem_limit: ${GRAFANA_MEM_LIMIT:-256m}
+    mem_limit: ${GRAFANA_MEM_LIMIT:-512m}
     restart: unless-stopped
 
   kafka-ui:
     image: provectuslabs/kafka-ui:latest
-    profiles: ["apps", "admin"]
+    profiles: ["apps"]
     environment:
       KAFKA_CLUSTERS_0_NAME: kraft-cluster
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
       KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: PLAINTEXT
-      KAFKA_CLUSTERS_0_READONLY: "true"
+      KAFKA_CLUSTERS_0_READONLY: "false"
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: debezium-connect
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://connect:8083
-      JAVA_OPTS: ${KAFKA_UI_JAVA_OPTS:--Xms96m -Xmx224m -XX:+UseG1GC -XX:+UseStringDeduplication}
-    ports: ["127.0.0.1:8085:8080"]
+    ports: ["8085:8080"]
     depends_on:
       - kafka
-    logging: *default-logging
-    mem_limit: ${KAFKA_UI_MEM_LIMIT:-320m}
+    mem_limit: ${KAFKA_UI_MEM_LIMIT:-512m}
     restart: unless-stopped
 
   fastapi:
     build: ./api
     image: ${FASTAPI_IMAGE:-lakehouse-fastapi:latest}
-    profiles: ["apps", "portal"]
+    profiles: ["apps"]
     command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     environment:
       <<: *common-env
-      API_KEY: ${API_KEY:-}
-      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3002,http://localhost:5173}
       MIMO_API_KEY: ${MIMO_API_KEY:-}
       MIMO_BASE_URL: ${MIMO_BASE_URL:-https://api.xiaomimimo.com/v1}
       MIMO_MODEL: ${MIMO_MODEL:-mimo-v2.5}
-      # Windows bind mounts do not emit inotify events -> slower polling cuts idle CPU/RAM
+      # Windows bind mounts do not emit inotify events -> use polling for --reload
       WATCHFILES_FORCE_POLLING: "true"
-      WATCHFILES_POLL_DELAY_MS: "2000"
-    ports: ["127.0.0.1:8000:8000"]
+    ports: ["8000:8000"]
     volumes:
       - ./api:/app
       - ./dbt/models:/dbt/models:ro  # table/column docs + FKs for the chatbot's schema prompt
     depends_on:
       - trino
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    logging: *default-logging
-    mem_limit: ${FASTAPI_MEM_LIMIT:-256m}
+    mem_limit: ${FASTAPI_MEM_LIMIT:-512m}
     restart: unless-stopped
 
   catalog-api:
     build: ./catalog-api
     image: ${CATALOG_API_IMAGE:-lakehouse-catalog-api:latest}
-    profiles: ["apps", "portal"]
+    profiles: ["apps"]
     command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     environment:
       <<: *common-env
-      API_KEY: ${API_KEY:-}
       DBT_MODELS_DIR: /dbt/models
       TABLES_PY_PATH: /common/tables.py
-      METADATA_DIR: /metadata
-      CORS_ORIGINS: ${CATALOG_CORS_ORIGINS:-http://localhost:3002,http://localhost:5173}
+      CORS_ORIGINS: ${CATALOG_CORS_ORIGINS:-http://localhost:3002}
       WATCHFILES_FORCE_POLLING: "true"
-      WATCHFILES_POLL_DELAY_MS: "2000"
-    ports: ["127.0.0.1:8087:8000"]
+    ports: ["8087:8000"]
     volumes:
       - ./catalog-api:/app
       - ./dbt:/dbt:ro
       - ./spark/app/common:/common:ro
-      - ./spark/app/metadata:/metadata:ro
     depends_on:
       - trino
       - polaris
@@ -476,22 +406,18 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-    logging: *default-logging
-    mem_limit: ${CATALOG_API_MEM_LIMIT:-320m}
+    mem_limit: ${CATALOG_API_MEM_LIMIT:-512m}
     restart: unless-stopped
 
   portal:
     build: ./portal
     image: ${PORTAL_IMAGE:-lakehouse-portal:latest}
-    profiles: ["apps", "portal"]
-    environment:
-      API_KEY: ${API_KEY:-}
-    ports: ["127.0.0.1:3002:80"]
+    profiles: ["apps"]
+    ports: ["3002:80"]
     depends_on:
       - catalog-api
       - fastapi
-    logging: *default-logging
-    mem_limit: ${PORTAL_MEM_LIMIT:-64m}
+    mem_limit: ${PORTAL_MEM_LIMIT:-256m}
     restart: unless-stopped
 
   # Polaris Web UI (catalogs, namespaces, tables, principals/roles). No official image yet ->
@@ -501,7 +427,7 @@ services:
       context: https://github.com/apache/polaris-tools.git#8ffe1e52ed78579a815905d8414702d1082e5a18:console
       dockerfile: docker/Dockerfile
     image: ${POLARIS_CONSOLE_IMAGE:-lakehouse-polaris-console:latest}
-    profiles: ["apps", "admin"]
+    profiles: ["apps"]
     environment:
       # Browser calls Polaris directly -> use host-published port (CORS enabled for :8088)
       VITE_POLARIS_API_URL: http://localhost:8181
@@ -509,9 +435,8 @@ services:
       VITE_POLARIS_REALM: POLARIS
       VITE_POLARIS_REALM_HEADER_NAME: Polaris-Realm
       VITE_POLARIS_PRINCIPAL_SCOPE: PRINCIPAL_ROLE:ALL
-    ports: ["127.0.0.1:8088:8080"]
+    ports: ["8088:8080"]
     depends_on:
       - polaris
-    logging: *default-logging
-    mem_limit: ${POLARIS_CONSOLE_MEM_LIMIT:-64m}
+    mem_limit: ${POLARIS_CONSOLE_MEM_LIMIT:-256m}
     restart: unless-stopped

@@ -1,6 +1,5 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import Sidebar from './components/Sidebar'
-import DashboardPage from './pages/DashboardPage'
 import CatalogPage from './pages/CatalogPage'
 import TablePage from './pages/TablePage'
 import LineagePage from './pages/LineagePage'
@@ -14,8 +13,7 @@ export default function App() {
       <Sidebar />
       <main className="app-main">
         <Routes>
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/" element={<Navigate to="/catalog" replace />} />
           <Route path="/catalog" element={<CatalogPage />} />
           <Route path="/catalog/:layer/:table" element={<TablePage />} />
           <Route path="/lineage" element={<LineagePage />} />

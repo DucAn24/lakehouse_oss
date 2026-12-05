@@ -30,15 +30,13 @@ jobs:
       - name: Ruff
         run: |
           pip install ruff==0.15.8
-          ruff check api/ airflow/dags/ spark/app/ scripts/ catalog-api/ tests/
+          ruff check api/ airflow/dags/ spark/app/ scripts/
 
       - name: Compile Python
-        run: find spark/app airflow/dags api catalog-api scripts -name '*.py' -exec python -m py_compile {} +
+        run: find spark/app airflow/dags api scripts -name '*.py' -exec python -m py_compile {} +
 
       - name: Spark layout (imports, job paths, table registry vs quality rules)
-        run: |
-          pip install "pyyaml>=6"
-          python scripts/check_spark_layout.py
+        run: python scripts/check_spark_layout.py
 
   tests:
     name: Pytest (unit + end-to-end on local Spark/Iceberg, Polaris catalog, dbt gold on Trino)
@@ -128,12 +126,6 @@ jobs:
           - name: fastapi
             context: api
             dockerfile: api/Dockerfile
-          - name: catalog-api
-            context: catalog-api
-            dockerfile: catalog-api/Dockerfile
-          - name: portal
-            context: portal
-            dockerfile: portal/Dockerfile
     steps:
       - uses: actions/checkout@v7
 
