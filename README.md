@@ -89,9 +89,8 @@ flowchart TB
     subgraph ServingTier["05. Query, Serving & Application Tier (profile: apps)"]
         TRINO["Trino 483\n(Iceberg connector)"]
         GRAFANA["Grafana 11\n(Lakehouse Overview &\nPipeline Monitoring)"]
-        METABASE["Metabase BI\n(Self-Service Dashboards)"]
-        FASTAPI["FastAPI / MiMo AI\n(Text-to-SQL Analytics Chatbot)"]
-        CATAPI["Catalog API + Portal\n(PyIceberg: snapshots, history)"]
+        FASTAPI["FastAPI / MiMo AI\n(Gold Dashboard API & Chatbot)"]
+        CATAPI["Catalog API + Portal\n(Gold BI Dashboards, Catalog, Lineage)"]
         CONSOLE["Polaris Console\n(catalog & principals UI)"]
         EXT["Any Iceberg REST client\n(DuckDB, PyIceberg, Flink, ...)"]
         WEBHOOK[/"Slack / Discord Alert Webhook"\]
@@ -114,9 +113,9 @@ flowchart TB
     CATAPI -->|"Iceberg REST"| POLARIS
     CONSOLE --> POLARIS
     EXT -->|"Iceberg REST"| POLARIS
-    TRINO --> METABASE
     TRINO --> GRAFANA
     TRINO --> FASTAPI
+    FASTAPI --> CATAPI
 
     %% Orchestration & Alerting
     AF -->|"Triggers & Gates"| SparkProcessing
@@ -246,7 +245,7 @@ All tables are **Apache Iceberg** (spec v2) tables in one **Apache Polaris** cat
    - [`polaris/init.sh`](polaris/init.sh) (service `polaris-init`, idempotent) creates the catalog on `s3://lakehouse/`, grants `CATALOG_MANAGE_CONTENT`, and creates the namespaces `bronze`, `silver`, `gold`, `monitoring`. Tables land under `s3://lakehouse/<namespace>/<table>`.
    - No credential vending (`stsUnavailable`): Polaris writes table metadata with its own S3 key, and every engine reads/writes data files with its own S3 keys. Only `endpointInternal` is set, so each client keeps its own S3 address (`s3:8333` in Docker, `localhost:8333` on the host).
 2. **Spark** uses Iceberg's `SparkCatalog` (`type=rest`, OAuth2 client credentials, `S3FileIO`), configured in [`common/config.py`](spark/app/common/config.py). Jobs address tables by identifier (`lakehouse.silver.olist_orders`), never by path.
-3. **Trino** uses its Iceberg connector against the same catalog ([`trino/catalog/lakehouse.properties`](trino/catalog/lakehouse.properties), credentials from the environment). dbt builds gold through it; Grafana, Metabase, the chatbot and the catalog API query `lakehouse.<schema>.<table>`.
+3. **Trino** uses its Iceberg connector against the same catalog ([`trino/catalog/lakehouse.properties`](trino/catalog/lakehouse.properties), credentials from the environment). dbt builds gold through it; Grafana, the Portal Gold BI dashboards, the chatbot and the catalog API query `lakehouse.<schema>.<table>`.
 4. **Everything else** that speaks Iceberg REST connects the same way: the catalog API (PyIceberg), the **Polaris Console** (`apps` profile, port `8088`), DuckDB and PyIceberg on the host (see [Querying from Other Engines](#querying-from-other-engines-duckdb-pyiceberg-)), or Flink, Snowflake, StarRocks and Dremio.
 
 ### 4. Observability & Webhook Alerting
@@ -277,6 +276,7 @@ An integrated AI assistant running under the `apps` profile:
 ### 6. Unified Data Portal & Interactive Lineage
 
 A modern single-page web portal running on port `3002` under the `apps` profile ([`portal/`](portal/)):
+- **Gold Layer BI Dashboard**: Interactive analytics built directly into the portal over all 14 `lakehouse.gold.*` star-schema models (Executive Overview, Olist Marketplace, and Clickstream & Funnel tabs) with date/dimension cross-filtering, click-to-filter Chart.js visualizations, catalog links, and one-click SQL Editor drill-downs.
 - **Data Catalog**: Full backend search across table names, descriptions, column names, and column descriptions across Bronze, Silver, and Gold layers with Iceberg snapshot row counts, primary keys, and data quality scores.
 - **Table Inspector**: Detailed column schema, data types, foreign key relationships, sample data, Iceberg location, and **snapshot history** (operation, added / deleted / total records) with one-click time-travel (`FOR VERSION AS OF`) links into the SQL Editor.
 - **Interactive DAG Lineage**: Visual React Flow graph mapping data progression from PostgreSQL sources (Olist & Clickstream) → Bronze Iceberg (including lookup joins) → Silver Domain Entities → Gold Dimensions & Facts.
@@ -297,9 +297,8 @@ A modern single-page web portal running on port `3002` under the `apps` profile 
 | **SeaweedFS S3 API** | `localhost:8333` | `8333` | S3 object storage (service `s3`) | `admin` / `password123` |
 | **PostgreSQL** | `localhost:5432` | `5432` | OLTP source database (`orders`) | `postgres` / `123456` |
 | **Apache Kafka** | `localhost:29092` | `9092` | KRaft distributed event broker | — |
-| **Metabase** *(apps)* | [localhost:3000](http://localhost:3000) | `3000` | Business intelligence & visualizations | Initial setup on first visit |
 | **Grafana** *(apps)* | [localhost:3001](http://localhost:3001) | `3000` | Pre-provisioned dashboards & alerts | `admin` / `admin` |
-| **Lakehouse Portal** *(apps)* | [localhost:3002](http://localhost:3002) | `80` | Unified catalog, interactive lineage & LakeBot | — |
+| **Lakehouse Portal** *(apps)* | [localhost:3002](http://localhost:3002) | `80` | Gold BI dashboards, data catalog, lineage, SQL Editor & LakeBot | — |
 | **Catalog API** *(apps)* | [localhost:8087](http://localhost:8087) | `8000` | Metadata catalog, lineage & search API | — |
 | **Kafka UI** *(apps)* | [localhost:8085](http://localhost:8085) | `8080` | Topic message & consumer inspector | — |
 | **FastAPI / Chatbot** *(apps)* | [localhost:8000](http://localhost:8000) (API only, UI is in the portal) | `8000` | SQL API & MiMo AI query assistant | — |
@@ -312,7 +311,7 @@ A modern single-page web portal running on port `3002` under the `apps` profile 
 ### Prerequisites
 
 - **Docker Desktop** with **WSL2** backend enabled (Windows) or native Docker Engine (Linux/macOS).
-- **RAM Allocation**: Tuned to run comfortably on a **16 GB laptop with 9 GB RAM assigned to Docker/WSL2** (core pipeline limits total ~6.6 GB, ~3–4.5 GB live RSS; adding all `--profile apps` services totals ~8.75 GB limits, ~6.5–7.5 GB peak RSS). On Windows, adding `autoMemoryReclaim=gradual` and `swap=4GB` to `%USERPROFILE%\.wslconfig` helps WSL2 return idle cache to Windows:
+- **RAM Allocation**: Tuned to run comfortably on a **16 GB laptop with 9 GB RAM assigned to Docker/WSL2** (core pipeline limits total ~6.6 GB, ~3–4.5 GB live RSS; adding all `--profile apps` services totals ~7.9 GB limits, ~5.8–6.8 GB peak RSS). On Windows, adding `autoMemoryReclaim=gradual` and `swap=4GB` to `%USERPROFILE%\.wslconfig` helps WSL2 return idle cache to Windows:
   ```ini
   [wsl2]
   memory=9GB
@@ -391,10 +390,9 @@ Launch either all application services (`apps`) or only the lightweight groups y
 
 ```powershell
 # Lightweight combos (start only what you need)
-docker compose --profile portal up -d                         # Data Portal + Catalog API + LakeBot (~640 MB)
+docker compose --profile portal up -d                         # Data Portal (Gold BI + Catalog + LakeBot, ~640 MB)
 docker compose --profile portal --profile monitoring up -d    # + Grafana dashboards & alerts (+256 MB)
 docker compose --profile admin up -d                          # Kafka UI + Polaris Console (~384 MB)
-docker compose --profile bi up -d                             # Metabase BI (~896 MB)
 
 # Or start all application services at once
 docker compose --profile apps up -d
@@ -403,13 +401,10 @@ docker compose --profile apps up -d
 docker compose --profile apps ps
 
 # To free up RAM during heavy Spark processing, stop apps anytime:
-docker compose --profile apps stop metabase grafana kafka-ui fastapi catalog-api portal polaris-console
+docker compose --profile apps stop grafana kafka-ui fastapi catalog-api portal polaris-console
 ```
 
-Access Grafana at **[http://localhost:3001](http://localhost:3001)** (`admin` / `admin`) and explore the **Lakehouse Overview** and **Pipeline Monitoring** dashboards under the *Lakehouse* folder!
-
-> [!NOTE]
-> Metabase's Trino connection is set up by hand in its UI: host `trino`, port `8080`, catalog **`lakehouse`**.
+Access the **Lakehouse Portal** at **[http://localhost:3002](http://localhost:3002)** for interactive Gold-layer BI dashboards, catalog browsing, lineage, and SQL Editor, or Grafana at **[http://localhost:3001](http://localhost:3001)** (`admin` / `admin`) for **Lakehouse Overview** and **Pipeline Monitoring**!
 
 The **Polaris Console** ([localhost:8088](http://localhost:8088)) is built from [apache/polaris-tools](https://github.com/apache/polaris-tools) (pinned commit) the first time the `apps` profile is built, and logs in with the Polaris root client id / secret from `.env`.
 
@@ -434,7 +429,7 @@ Connection settings for any other client: catalog URI `http://localhost:8181/api
 The Iceberg tables are rebuilt from the sources (bronze re-reads every Kafka topic from the earliest offset on each run; silver and gold are derived), so the switch is a clean rebuild. Pipeline metrics and the DQ history start over.
 
 1. Add `POLARIS_ROOT_CLIENT_ID` / `POLARIS_ROOT_CLIENT_SECRET` to `.env` (see `.env.example`) and remove the `UC_*` entries.
-2. Stop the stack and delete the old lake data and Unity Catalog state. Keep `./data/postgres`, which holds the sources, Airflow and Metabase:
+2. Stop the stack and delete the old lake data and Unity Catalog state. Keep `./data/postgres`, which holds the sources and Airflow:
 
    ```powershell
    docker compose --profile apps down
@@ -449,7 +444,7 @@ The Iceberg tables are rebuilt from the sources (bronze re-reads every Kafka top
    docker compose --profile apps up -d --build
    ```
 
-4. Trigger `lakehouse_etl_pipeline`, and re-point Metabase to catalog `lakehouse`.
+4. Trigger `lakehouse_etl_pipeline` and open the Portal Gold Dashboard at `http://localhost:3002`.
 
 ### Migrating from MinIO to SeaweedFS
 
@@ -624,10 +619,10 @@ lakehouse_docker/
 ├── polaris/                   # init.sh: Polaris catalog, grants and namespaces (polaris-init + tests)
 ├── portal/
 │   ├── Dockerfile             # Multi-stage Vite build + nginx reverse proxy (API_KEY injection)
-│   ├── nginx.conf             # Nginx template proxying /api/catalog and /api/chat
-│   └── src/                   # React SPA: Catalog, Table Inspector, Lineage, SQL Editor, LakeBot
+│   ├── nginx.conf             # Nginx template proxying /api/dashboard, /api/catalog and /api/chat
+│   └── src/                   # React SPA: Gold BI Dashboard, Catalog, Table Inspector, Lineage, SQL Editor, LakeBot
 ├── postgres/
-│   ├── init-databases.sh      # Initializes orders, airflow, metabase, polaris databases
+│   ├── init-databases.sh      # Initializes orders, airflow, polaris databases
 │   └── sql/                   # Schema + import SQL, mounted at postgres:/sql (used by seed-data.ps1)
 ├── scripts/
 │   ├── check_dags.py          # Verifies Airflow DAG structure and imports

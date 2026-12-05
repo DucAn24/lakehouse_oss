@@ -6,8 +6,8 @@
 #   docker compose up -d                                        → core ETL stack (~6.6 GB limits, ~3–4.5 GB live)
 #   docker compose --profile portal up -d                       → core + Data Portal, Catalog API, LakeBot (~7.3 GB limits)
 #   docker compose --profile portal --profile monitoring up -d  → adds Grafana (~7.5 GB limits)
-#   docker compose --profile apps up -d                         → core + all apps incl. Metabase, Kafka UI, Polaris Console (~8.75 GB limits)
-# Granular profiles: `portal`, `monitoring`, `admin` (kafka-ui, polaris-console), `bi` (metabase), or `apps` (all).
+#   docker compose --profile apps up -d                         → core + all apps incl. Data Portal, Grafana, Kafka UI, Polaris Console (~7.9 GB limits)
+# Granular profiles: `portal`, `monitoring`, `admin` (kafka-ui, polaris-console), or `apps` (all).
 # Tables: Apache Iceberg; catalog: Apache Polaris (Iceberg REST) named `lakehouse`, shared by Spark, Trino, PyIceberg, DuckDB...
 # Environment variables loaded from .env (copy from .env.example).
 # ==========================================
@@ -374,25 +374,7 @@ services:
     mem_limit: ${AIRFLOW_MEM_LIMIT:-1408m}
     restart: unless-stopped
 
-  # ================== 05. APPS TIER (profiles: apps | portal | monitoring | admin | bi) ==================
-  metabase:
-    image: metabase/metabase:latest
-    profiles: ["apps", "bi"]
-    environment:
-      MB_DB_TYPE: postgres
-      MB_DB_DBNAME: metabase
-      MB_DB_PORT: "5432"
-      MB_DB_USER: ${POSTGRES_USER:-postgres}
-      MB_DB_PASS: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      MB_DB_HOST: postgres
-      JAVA_OPTS: ${METABASE_JAVA_OPTS:--Xms192m -Xmx640m -XX:+UseG1GC -XX:+UseStringDeduplication -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30}
-    ports: ["127.0.0.1:3000:3000"]
-    depends_on:
-      postgres: { condition: service_healthy }
-    logging: *default-logging
-    mem_limit: ${METABASE_MEM_LIMIT:-896m}
-    restart: unless-stopped
-
+  # ================== 05. APPS TIER (profiles: apps | portal | monitoring | admin) ==================
   grafana:
     image: grafana/grafana:latest
     profiles: ["apps", "monitoring"]

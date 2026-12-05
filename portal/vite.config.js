@@ -15,6 +15,12 @@ export default defineConfig({
         changeOrigin: true,
         headers: apiKeyHeaders,
       },
+      '/api/dashboard': {
+        target: 'http://fastapi:8000',
+        rewrite: (path) => path.replace(/^\/api\/dashboard/, '/dashboard'),
+        changeOrigin: true,
+        headers: apiKeyHeaders,
+      },
       '/api/chat': {
         target: 'http://fastapi:8000',
         rewrite: (path) => path.replace(/^\/api\/chat/, ''),
