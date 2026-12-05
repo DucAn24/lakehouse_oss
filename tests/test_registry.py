@@ -67,12 +67,20 @@ def test_maintain_resolve_tables():
 def test_every_bronze_and_silver_table_has_metadata_yaml():
     metadata_dir = APP / "metadata"
     for layer in ("bronze", "silver"):
-        yaml_tables = {p.stem for p in (metadata_dir / layer).glob("*.yml")}
-        assert yaml_tables == set(TABLES[layer]), f"{layer} YAML files do not match TABLES[{layer!r}]"
+        yaml_tables = {
+            p.stem
+            for p in (metadata_dir / layer).glob("*.yml")
+            if (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("enabled", True) is not False
+        }
+        assert yaml_tables == set(TABLES[layer]), f"{layer} enabled YAML files do not match TABLES[{layer!r}]"
 
 
 def test_generic_bronze_and_silver_runners_have_entrypoints():
-    for runner in (JOBS / "bronze" / "kafka_to_bronze.py", JOBS / "silver" / "run_silver.py"):
+    for runner in (
+        JOBS / "bronze" / "kafka_to_bronze.py",
+        JOBS / "bronze" / "jdbc_to_bronze.py",
+        JOBS / "silver" / "run_silver.py",
+    ):
         assert runner.is_file(), f"missing runner: {runner}"
         tree = ast.parse(runner.read_text(encoding="utf-8"))
         guards = [n for n in tree.body if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)]

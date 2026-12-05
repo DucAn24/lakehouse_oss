@@ -8,7 +8,7 @@ Docker Compose lakehouse: Postgres CDC (Debezium/Kafka) and Olist/clickstream da
 - Core stack by default; `--profile apps` adds metabase, grafana, kafka-ui, fastapi, catalog-api, portal, polaris-console (:8088, built from apache/polaris-tools at a pinned commit).
 - **Object storage**: SeaweedFS (`weed mini`, service `s3`, S3 API `http://s3:8333`, admin UI :23646). Keys `S3_ACCESS_KEY/S3_SECRET_KEY` in `.env`; bucket `lakehouse` is created from `S3_BUCKET` at startup. Clients only see a generic S3 endpoint + `AWS_*` keys, so swapping the backend touches the `s3` service and `tests/iceberg_lake.py` only.
 - **Table format + catalog**: Apache Iceberg (spec v2) in one Polaris REST catalog `lakehouse` (service `polaris`, :8181; metadata in Postgres db `polaris`), shared by Spark, Trino/dbt, catalog-api (PyIceberg) and host clients (`examples/`: DuckDB, PyIceberg). The Trino catalog is also named `lakehouse` (`trino/catalog/lakehouse.properties`), so `lakehouse.<layer>.<table>` works in every engine; there is no registration step.
-- **Versions**: Spark 4.0.4 with `iceberg-spark-runtime-4.0_2.13` + `iceberg-aws-bundle` 1.11.0. The package list lives in `spark/Dockerfile`, `airflow/Dockerfile` and `spark_submit_defaults.py`: keep the three in sync.
+- **Versions**: Spark 4.0.4 with `iceberg-spark-runtime-4.0_2.13` + `iceberg-aws-bundle` 1.11.0 + `org.postgresql:postgresql:42.7.4` (for direct JDBC ingestion). The package list lives in `spark/Dockerfile`, `airflow/Dockerfile` and `spark_submit_defaults.py`: keep the three in sync.
 - **Polaris setup**: `polaris-db-init` → `polaris-bootstrap` (root principal from `POLARIS_ROOT_CLIENT_ID/SECRET`) → `polaris` → `polaris-init` (`polaris/init.sh`, idempotent: catalog on `s3://lakehouse/`, grant, namespaces bronze/silver/gold/monitoring; the tests run it too). No credential vending (`stsUnavailable`, only `endpointInternal` set): every client uses its own S3 keys and endpoint.
 
 ## Working conventions
@@ -19,21 +19,27 @@ Docker Compose lakehouse: Postgres CDC (Debezium/Kafka) and Olist/clickstream da
 
 ## Spark (`spark/app`, on `PYTHONPATH`)
 
-- **Metadata-driven Bronze & Silver (`spark/app/metadata/`)**: one YAML file per table under `metadata/bronze/<table>.yml` and `metadata/silver/<table>.yml`, plus shared value maps under `metadata/reference/<name>.yml`. These files are the single source of truth for:
+- **Metadata-driven Bronze & Silver (`spark/app/metadata/`)**: one YAML file per table under `metadata/bronze/<table>.yml` and `metadata/silver/<table>.yml`, plus shared value maps under `metadata/reference/<name>.yml` and JDBC connections under `metadata/connections.yml`. These files are the single source of truth for:
   - the table registry (`common/tables.py`: `BRONZE_TOPICS`, `SILVER_KEYS`, `TABLES`)
-  - Debezium Kafka payload schemas (`jobs/bronze/kafka_to_bronze.py`)
+  - Debezium Kafka payload schemas (`jobs/bronze/kafka_to_bronze.py`, `source: {topic: ...}`)
+  - direct SQL database JDBC ingestion (`jobs/bronze/jdbc_to_bronze.py`, `common/jdbc.py`, `source: {jdbc: {connection, table | query}}`) with `load.mode` in `full` | `incremental` | `period`, writing the same Debezium bronze layout so silver/DQ/lineage work unchanged
   - silver transformations (`common/engine.py`, executed via `jobs/silver/run_silver.py --table <table>`)
   - bronze/silver DQ rules (`common/quality.py`)
-  - dynamically generated Airflow silver tasks (`airflow/dags/silver_tasks.py`)
+  - dynamically generated Airflow bronze/silver tasks (`airflow/dags/bronze_tasks.py`, `airflow/dags/silver_tasks.py`, standalone `lakehouse_jdbc_ingestion` DAG)
   - catalog-api registry and bronze→silver lineage (`catalog-api/core/{metadata,lineage}.py`)
 - **Standard technical metadata columns**:
   - Bronze (`BRONZE_METADATA_COLUMNS`): `_source_topic`, `_kafka_partition`, `_kafka_offset`, `_kafka_timestamp`, `_ingested_at`, `_batch_id`.
   - Silver (`SILVER_METADATA_COLUMNS`): `processed_at`, `_source_table`, `_cdc_op`, `_cdc_ts_ms`, `_record_hash`, `_batch_id` (excluded from MERGE change detection in `common/writers.py` so no-op reruns preserve original timestamps/batches).
-- `common/` shared package: `metadata` (YAML loader + validator, pure Python/PyYAML), `engine` (generic Bronze parser + Silver runner), `enrichments` (Python hooks for `custom_transform:`, e.g. `add_geolocation`), `config`, `tables`, `transforms` (`TRANSFORMS` + `extract_cdc_latest`), `writers`, `catalog`, `metrics`, `quality`.
+- `common/` shared package:
+  - `connections/` (OOP `SourceConnection`, `JdbcConnection`, `PostgresConnection`, `MySqlConnection`, `SqlServerConnection`, `KafkaConnection`, `ConnectionRegistry`)
+  - `quality/` (OOP `QualityCheck` subclasses under `checks/`, `TableValidator`, `QualityRunner`, layer suites in `suites.py`)
+  - `transforms/` (OOP `ColumnTransform` under `column/`, `DataFrameTransform` under `dataframe/`, `TransformPipeline`)
+  - `metadata` (YAML loader + validator, pure Python/PyYAML), `engine` (generic Bronze Kafka/JDBC parser + Silver runner), `jdbc` (direct SQL JDBC ingestion: `full` / `incremental` / `period`), `enrichments` (Python hooks for `custom_transform:`, e.g. `add_geolocation`), `config`, `tables`, `writers`, `catalog`, `metrics`.
 - Import shared code as `from common.x import y`. Tables are always addressed by identifier (`spark.table(...)`, `writeTo(...)`), never by path.
-- `jobs/bronze/kafka_to_bronze.py` reads all enabled bronze YAMLs and records overwrite metrics to `lakehouse.monitoring.pipeline_metrics`.
+- `jobs/bronze/kafka_to_bronze.py` reads all enabled Kafka bronze YAMLs and records overwrite metrics to `lakehouse.monitoring.pipeline_metrics`.
+- `jobs/bronze/jdbc_to_bronze.py` reads all enabled JDBC bronze YAMLs (`--table`, `--mode full|incremental|period`, `--start`, `--end`) and records `overwrite` / `append` / `overwrite_window` metrics to `lakehouse.monitoring.pipeline_metrics`.
 - `jobs/silver/run_silver.py` runs one (`--table <name>`) or all enabled silver YAMLs using `upsert_with_metrics` (SQL MERGE with insert/update/delete counts and Iceberg changelog view via `read_changes`).
-- `jobs/ops/`: `data_quality.py --layer …`; `maintain_tables.py` (Iceberg `expire_snapshots` / `remove_orphan_files` / `rewrite_manifests` on every table; task `maintain_iceberg_tables`); `show_customers.py` is ad-hoc, not run by Airflow.
+- `jobs/ops/`: `data_quality.py --layer … [--source kafka|jdbc]`; `maintain_tables.py` (Iceberg `expire_snapshots` / `remove_orphan_files` / `rewrite_manifests` on every table; task `maintain_iceberg_tables`); `show_customers.py` is ad-hoc, not run by Airflow.
 - `lakehouse.monitoring.pipeline_metrics` (bronze + silver + gold) + `data_quality_log` feed the Grafana *Pipeline Monitoring* dashboard/alerts.
 - No Python UDFs today, so executors never import project code; if you add one, ship `common/` with `--py-files`.
 

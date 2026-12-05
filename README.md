@@ -173,9 +173,21 @@ Every table in the platform is managed through a single central registry in [`sp
 ├──────────────────────────┼─────────────────────────────────────┼───────────────────────────────────────┤
 │ lakehouse.bronze.*       │ lakehouse.silver.*                  │ lakehouse.gold.*                      │
 │ Format: Iceberg v2       │ Format: Iceberg v2 (snapshots)      │ Format: Iceberg v2 (written by Trino) │
-│ Mode: Kafka CDC Snapshot │ Mode: MERGE Upsert (SILVER_KEYS)    │ Mode: Full Dimensional Rebuild        │
+│ Mode: Kafka CDC / JDBC   │ Mode: MERGE Upsert (SILVER_KEYS)    │ Mode: Full Dimensional Rebuild        │
 └──────────────────────────┴─────────────────────────────────────┴───────────────────────────────────────┘
 ```
+
+### Direct Database (JDBC) Ingestion (Without Kafka CDC)
+
+In addition to Debezium Kafka CDC, any SQL database table or `SELECT` query can be ingested directly into `lakehouse.bronze.<table>` over JDBC using [`spark/app/jobs/bronze/jdbc_to_bronze.py`](spark/app/jobs/bronze/jdbc_to_bronze.py) and [`spark/app/common/jdbc.py`](spark/app/common/jdbc.py):
+
+- **Connections** live in [`spark/app/metadata/connections.yml`](spark/app/metadata/connections.yml) with `${ENV_VAR}` placeholders resolved at runtime (`POSTGRES_*` and any `JDBC_*` env vars on Airflow are forwarded automatically to Spark).
+- **Load modes** configured under `load:` in `spark/app/metadata/bronze/<table>.yml` (and overridable per run via CLI `--mode` or Airflow DAG params):
+  - **`full`**: Reads the entire source table/query and replaces the bronze Iceberg table (`write_mode=overwrite`).
+  - **`incremental`**: Reads rows where `load.column > max(after.<column>)` already in bronze (or `>= initial_value` on first run) and appends them (`write_mode=append`).
+  - **`period`**: Reads a half-open time window `[start, end)` on `load.column` (`period`: `hour` | `day` | `week` | `month`, `periods`: count, default = previous complete period(s) in UTC) and deletes + appends only that window in bronze (`write_mode=overwrite_window`), making reruns and historical backfills idempotent.
+- **Zero downstream changes**: JDBC bronze rows are written in the same envelope layout (`before`, `after`, `op = 'r'`, `ts_ms`, plus standard bronze metadata columns) as Kafka CDC tables, so Silver dedup/MERGE, DQ checks, and Catalog lineage work identically.
+- **Examples & Orchestration**: Disabled example configs for all three modes ship in `spark/app/metadata/bronze/jdbc_*.yml`. Trigger manually (including ad-hoc `--table`, `--mode`, `--start`, `--end` backfills) via the `lakehouse_jdbc_ingestion` Airflow DAG; enabled JDBC tables also run automatically in `lakehouse_bronze_ingestion` and `lakehouse_etl_pipeline`.
 
 ### Dimensional Data Modeling (Gold Layer)
 

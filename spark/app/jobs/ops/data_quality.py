@@ -1,22 +1,24 @@
 """Data quality gate for one layer (called by Airflow ``dq_<layer>`` tasks).
 
     spark-submit jobs/ops/data_quality.py --layer silver [--table olist_orders]
+    spark-submit jobs/ops/data_quality.py --layer bronze --source jdbc   # only JDBC-ingested bronze tables
 
 Exits 1 when any check fails so the downstream layer does not run.
-Rules live in ``common/quality.py``.
+Rules live in ``common/quality/``.
 """
 
 import argparse
 import sys
 
 from common.config import create_spark_session, get_logger
+from common.metadata import bronze_tables
 from common.quality import CHECKS, run_quality_checks
 from common.tables import TABLES
 
 logger = get_logger("data_quality")
 
 
-def main(layer: str, table: str | None = None):
+def main(layer: str, table: str | None = None, source: str | None = None):
     # Session first: the rule definitions use pyspark `col()`, which needs an active SparkContext.
     spark = create_spark_session(f"DQ_{layer.capitalize()}" + (f"_{table}" if table else ""))
     try:
@@ -25,6 +27,15 @@ def main(layer: str, table: str | None = None):
             logger.error("Unknown %s table: %s", layer, table)
             sys.exit(1)
         checks = {table: all_checks[table]} if table else all_checks
+        if source:
+            if layer != "bronze":
+                logger.error("--source only applies to the bronze layer")
+                sys.exit(1)
+            names = {n for n, spec in bronze_tables().items() if spec.source_type == source}
+            checks = {n: c for n, c in checks.items() if n in names}
+            if not checks:
+                logger.info("No enabled %s bronze tables -- nothing to check", source)
+                return
 
         if not run_quality_checks(spark, layer, checks):
             logger.error("%s quality gate FAILED", layer.capitalize())
@@ -38,6 +49,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Data quality gate")
     parser.add_argument("--layer", required=True, choices=list(TABLES))
     parser.add_argument("--table", help="Validate only this single table in the chosen layer")
+    parser.add_argument("--source", choices=["kafka", "jdbc"], help="bronze only: validate tables of one ingestion type")
     args = parser.parse_args()
 
-    main(args.layer, args.table)
+    main(args.layer, args.table, args.source)

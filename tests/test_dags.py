@@ -31,6 +31,7 @@ def test_expected_dags_exist(bag):
     assert {
         "lakehouse_etl_pipeline",
         "lakehouse_bronze_ingestion",
+        "lakehouse_jdbc_ingestion",
         "lakehouse_bronze_to_silver",
         "lakehouse_silver_to_gold",
     } <= set(bag.dag_ids)

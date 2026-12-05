@@ -89,7 +89,11 @@ try:
 except MetadataError as exc:
     problems.append(str(exc))
 
-for runner in (APP / "jobs" / "bronze" / "kafka_to_bronze.py", APP / "jobs" / "silver" / "run_silver.py"):
+for runner in (
+    APP / "jobs" / "bronze" / "kafka_to_bronze.py",
+    APP / "jobs" / "bronze" / "jdbc_to_bronze.py",
+    APP / "jobs" / "silver" / "run_silver.py",
+):
     if not runner.is_file():
         problems.append(f"generic runner not found: {rel(runner)}")
 
@@ -122,12 +126,12 @@ if dbt_models != set(gold_tables):
     )
 
 gold_quality: list[str] = []
-for node in parse(APP / "common" / "quality.py").body:
+for node in parse(APP / "common" / "quality" / "suites.py").body:
     if isinstance(node, ast.FunctionDef) and node.name == "get_gold_checks":
         returns = [n for n in ast.walk(node) if isinstance(n, ast.Return) and isinstance(n.value, ast.Dict)]
         keys = returns[-1].value.keys if returns else []
         if not returns or not all(isinstance(k, ast.Constant) for k in keys):
-            problems.append("common/quality.py: get_gold_checks must end with `return {...}` using literal string keys")
+            problems.append("common/quality/suites.py: get_gold_checks must end with `return {...}` using literal string keys")
         else:
             gold_quality = [k.value for k in keys]
 

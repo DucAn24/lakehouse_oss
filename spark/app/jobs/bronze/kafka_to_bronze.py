@@ -1,7 +1,8 @@
 """Metadata-driven Kafka -> Bronze batch ingestion.
 
 Table schemas, Debezium topics, and repartition settings are loaded from
-``spark/app/metadata/bronze/*.yml``. Every bronze row receives the standard bronze
+``spark/app/metadata/bronze/*.yml`` (tables with ``source: {topic: ...}``; JDBC sources are loaded
+by ``jdbc_to_bronze.py``). Every bronze row receives the standard bronze
 technical metadata columns (``_source_topic``, ``_kafka_partition``, ``_kafka_offset``,
 ``_kafka_timestamp``, ``_ingested_at``, ``_batch_id``).
 """
@@ -14,8 +15,9 @@ import time
 
 from common.catalog import create_or_replace
 from common.config import KAFKA_BOOTSTRAP, create_spark_session, get_logger
+from common.connections import KafkaConnection
 from common.engine import parse_bronze_kafka_df
-from common.metadata import BronzeTable, bronze_by_topic, bronze_tables
+from common.metadata import BronzeTable, bronze_by_topic, kafka_bronze_tables
 from common.metrics import record_metric
 from common.tables import table_id
 
@@ -27,14 +29,7 @@ def process_topic_batch(spark, spec: BronzeTable, batch_id: str | None = None) -
     logger.info("Processing topic: %s -> bronze.%s", spec.topic, spec.name)
     start = time.time()
 
-    df_kafka = (
-        spark.read.format("kafka")
-        .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
-        .option("subscribe", spec.topic)
-        .option("startingOffsets", "earliest")
-        .option("endingOffsets", "latest")
-        .load()
-    )
+    df_kafka = KafkaConnection(KAFKA_BOOTSTRAP).read(spark, topic=spec.topic)
 
     # Check if empty efficiently using Spark's built-in isEmpty (no JSON parsing on driver needed)
     if df_kafka.isEmpty():
@@ -79,10 +74,11 @@ def process_topic_batch(spark, spec: BronzeTable, batch_id: str | None = None) -
 
 
 def _resolve_target(target: str) -> BronzeTable | None:
-    tables = bronze_tables()
+    tables = kafka_bronze_tables()
     if target in tables:
         return tables[target]
-    return bronze_by_topic().get(target)
+    spec = bronze_by_topic().get(target)
+    return spec if spec is not None and spec.source_type == "kafka" else None
 
 
 if __name__ == "__main__":
@@ -97,12 +93,12 @@ if __name__ == "__main__":
         if args.table:
             spec = _resolve_target(args.table)
             if spec is None:
-                logger.error("Unknown bronze table or topic: %s", args.table)
+                logger.error("Unknown Kafka bronze table or topic: %s", args.table)
                 sys.exit(1)
             process_topic_batch(spark, spec, batch_id=args.batch_id)
             logger.info("Single topic processing completed: %s", spec.topic)
         else:
-            specs = bronze_tables()
+            specs = kafka_bronze_tables()
             failed: list[str] = []
             for spec in specs.values():
                 try:

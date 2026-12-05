@@ -2,11 +2,14 @@
 
     metadata/
       bronze/<table>.yml      Kafka (Debezium) topic  -> lakehouse.bronze.<table>
+                              or a JDBC table/query   -> lakehouse.bronze.<table>  (full | incremental | period)
       silver/<table>.yml      bronze table(s)         -> lakehouse.silver.<table>
       reference/<name>.yml    shared value maps used by silver columns (`map_ref`)
+      connections.yml         JDBC connections referenced by `source: {jdbc: {connection: ...}}`
 
 One file per table, file name = table name. The files are the single source of truth for: the
 table registry (common.tables), the Kafka payload schemas (jobs/bronze/kafka_to_bronze.py), the
+JDBC loads (jobs/bronze/jdbc_to_bronze.py, common.jdbc), the
 silver transformations (common.engine), the bronze/silver data quality rules (common.quality),
 the Airflow silver tasks (airflow/dags/silver_tasks.py) and the catalog-api lineage.
 
@@ -63,11 +66,11 @@ DF_TRANSFORM_NAMES = frozenset(
 
 # Technical metadata columns appended by the pipeline (never declared in YAML; names are reserved).
 BRONZE_METADATA_COLUMNS = (
-    "_source_topic",  # Kafka topic the event was read from
-    "_kafka_partition",
-    "_kafka_offset",
-    "_kafka_timestamp",  # Kafka record timestamp
-    "_ingested_at",  # when kafka_to_bronze wrote the row
+    "_source_topic",  # Kafka topic the event was read from (JDBC sources: <connection>.<schema>.<table>)
+    "_kafka_partition",  # NULL for JDBC sources
+    "_kafka_offset",  # NULL for JDBC sources
+    "_kafka_timestamp",  # Kafka record timestamp (JDBC sources: extraction time)
+    "_ingested_at",  # when kafka_to_bronze / jdbc_to_bronze wrote the row
     "_batch_id",  # pipeline run (Airflow run_id) that wrote the row
 )
 SILVER_METADATA_COLUMNS = (
@@ -83,7 +86,20 @@ _TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _SPARK_TYPE = re.compile(r"^[a-z]+(\(\s*\d+\s*(,\s*\d+\s*)?\))?$")
 _DOTTED = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 
-_BRONZE_FIELDS = {"table", "description", "enabled", "source", "keys", "columns", "options", "quality"}
+_BRONZE_FIELDS = {"table", "description", "enabled", "source", "load", "keys", "columns", "options", "quality"}
+_JDBC_FIELDS = {"connection", "table", "query", "fetchsize"}
+_LOAD_FIELDS = {"mode", "column", "initial_value", "period", "periods"}
+_CONNECTION_FIELDS = {"url", "user", "password", "driver", "properties"}
+_JDBC_TABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*(\.[A-Za-z_][A-Za-z0-9_$]*){0,2}$")
+
+# JDBC (non-CDC) bronze load modes (see jobs/bronze/jdbc_to_bronze.py):
+#   full         read the whole source table and replace the bronze table
+#   incremental  read rows whose `column` (watermark) is above the max already in bronze, append them
+#   period       read one time window [start, end) of `column` and replace that window in bronze
+LOAD_MODES = ("full", "incremental", "period")
+PERIOD_UNITS = ("hour", "day", "week", "month")
+_PERIOD_COLUMN_TYPES = ("timestamp", "timestamp_ntz", "date", "string")
+_WATERMARK_COLUMN_TYPES = ("timestamp", "timestamp_ntz", "date", "string", "int", "integer", "bigint", "long", "smallint")
 _SILVER_FIELDS = {
     "table",
     "description",
@@ -161,16 +177,44 @@ class TransformStep:
 
 
 @dataclass(frozen=True)
+class JdbcSource:
+    """A table or SELECT query read over JDBC (connection defined in metadata/connections.yml)."""
+
+    connection: str
+    table: str | None = None  # e.g. public.olist_orders
+    query: str | None = None  # instead of `table`: any SELECT, wrapped as a subquery
+    fetchsize: int = 10000
+
+
+@dataclass(frozen=True)
+class LoadSpec:
+    """How a JDBC bronze table is loaded: full | incremental | period."""
+
+    mode: str = "full"
+    column: str | None = None  # incremental: watermark column; period: date/timestamp column
+    initial_value: str | int | float | None = None  # incremental: lower bound of the very first load
+    period: str = "day"  # period: hour | day | week | month
+    periods: int = 1  # period: number of periods loaded by a run (default window = the previous one)
+
+
+@dataclass(frozen=True)
 class BronzeTable:
     name: str
-    topic: str
-    keys: tuple[str, ...]  # business key inside the Debezium `after` image (may be empty)
+    topic: str  # Kafka topic, or `<connection>.<schema>.<table>` source id for a JDBC table
+    keys: tuple[str, ...]  # business key inside the `after` image (may be empty)
     columns: dict[str, str]  # payload column -> Spark SQL type
     description: str = ""
     repartition: int = 10
     quality_rules: dict[str, str] = field(default_factory=dict)  # extra rules: name -> SQL
     enabled: bool = True
     path: Path | None = None
+    jdbc: JdbcSource | None = None  # set for JDBC (non-CDC) sources
+    load: LoadSpec = field(default_factory=LoadSpec)
+
+    @property
+    def source_type(self) -> str:
+        """`kafka` (Debezium CDC topic) or `jdbc` (direct database read)."""
+        return "jdbc" if self.jdbc is not None else "kafka"
 
     @property
     def source_database(self) -> str:
@@ -262,7 +306,120 @@ def _check_common(data: dict, path: Path, allowed: set[str], problems: _Problems
     return where
 
 
-def _load_bronze(directory: Path, problems: _Problems) -> dict[str, BronzeTable]:
+def _load_connections(path: Path, problems: _Problems) -> dict[str, dict[str, Any]]:
+    """metadata/connections.yml: `connections: {<name>: {url, user, password, driver, properties}}`.
+
+    Values may contain ${ENV_VAR} placeholders; they are resolved at run time (common.jdbc), never here.
+    """
+    if not path.is_file():
+        return {}
+    data = _read(path, problems)
+    if data is None:
+        return {}
+    connections = data.get("connections")
+    if set(data) - {"connections", "description"} or not isinstance(connections, dict):
+        problems.add(path.name, "must contain a `connections` mapping of name -> {url, user, password, driver}")
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for name, spec in connections.items():
+        where = f"{path.name} connection {name}"
+        if not isinstance(name, str) or not _TABLE_NAME.match(name):
+            problems.add(where, "connection names must be lower_snake_case")
+            continue
+        if not isinstance(spec, dict) or not isinstance(spec.get("url"), str) or not spec["url"].startswith("jdbc:"):
+            problems.add(where, "must be a mapping with a `url: jdbc:...`")
+            continue
+        unknown = set(spec) - _CONNECTION_FIELDS
+        if unknown:
+            problems.add(where, f"unknown fields {sorted(unknown)} (allowed: {sorted(_CONNECTION_FIELDS)})")
+        if not isinstance(spec.get("properties", {}), dict):
+            problems.add(where, "properties must be a mapping of JDBC options")
+        result[name] = dict(spec)
+    return result
+
+
+def _scalar(value: Any) -> str | int | float | None:
+    """YAML parses unquoted dates/timestamps into date objects: keep them as ISO strings."""
+    if value is None or isinstance(value, (int, float, str)) and not isinstance(value, bool):
+        return value
+    if hasattr(value, "isoformat"):
+        return value.isoformat(sep=" ") if hasattr(value, "hour") else value.isoformat()
+    return str(value)
+
+
+def _jdbc_source(
+    raw: Any, name: str, where: str, connections: dict[str, dict], problems: _Problems
+) -> tuple[JdbcSource | None, str]:
+    """Validate `source: {jdbc: {...}}`; returns the spec and its lineage id `<connection>.<schema>.<table>`."""
+    if not isinstance(raw, dict):
+        problems.add(where, "source.jdbc must be a mapping {connection, table | query, fetchsize}")
+        return None, ""
+    unknown = set(raw) - _JDBC_FIELDS
+    if unknown:
+        problems.add(where, f"source.jdbc: unknown fields {sorted(unknown)} (allowed: {sorted(_JDBC_FIELDS)})")
+    connection = raw.get("connection")
+    if connection not in connections:
+        problems.add(where, f"source.jdbc: connection {connection!r} is not defined in metadata/connections.yml")
+    table, query = raw.get("table"), raw.get("query")
+    if (table is None) == (query is None):
+        problems.add(where, "source.jdbc: set exactly one of `table` or `query`")
+    if table is not None and (not isinstance(table, str) or not _JDBC_TABLE.match(table)):
+        problems.add(where, f"source.jdbc: table must be [catalog.][schema.]table, got {table!r}")
+    if query is not None and (
+        not isinstance(query, str) or not re.match(r"^\s*(select|with)\b", query, re.IGNORECASE) or ";" in query
+    ):
+        problems.add(where, "source.jdbc: query must be a single SELECT (or WITH ... SELECT) without `;`")
+    fetchsize = raw.get("fetchsize", 10000)
+    if not isinstance(fetchsize, int) or isinstance(fetchsize, bool) or fetchsize < 1:
+        problems.add(where, "source.jdbc: fetchsize must be a positive int")
+        fetchsize = 10000
+    source_id = f"{connection}.{table}" if isinstance(table, str) else f"{connection}.query.{name}"
+    return JdbcSource(
+        connection=str(connection),
+        table=table if isinstance(table, str) else None,
+        query=query if isinstance(query, str) else None,
+        fetchsize=fetchsize,
+    ), source_id
+
+
+def _load_spec(raw: Any, where: str, columns: dict, problems: _Problems) -> LoadSpec:
+    if raw is None:
+        return LoadSpec()
+    if not isinstance(raw, dict):
+        problems.add(where, "load must be a mapping {mode, column, initial_value, period, periods}")
+        return LoadSpec()
+    unknown = set(raw) - _LOAD_FIELDS
+    if unknown:
+        problems.add(where, f"load: unknown fields {sorted(unknown)} (allowed: {sorted(_LOAD_FIELDS)})")
+    mode = raw.get("mode", "full")
+    if mode not in LOAD_MODES:
+        problems.add(where, f"load.mode must be one of {list(LOAD_MODES)}, got {mode!r}")
+        mode = "full"
+    column = raw.get("column")
+    if mode != "full":
+        allowed_types = _WATERMARK_COLUMN_TYPES if mode == "incremental" else _PERIOD_COLUMN_TYPES
+        if not isinstance(column, str) or column not in columns:
+            problems.add(where, f"load.column is required for mode {mode} and must be a declared column")
+        elif str(columns[column]).split("(")[0] not in allowed_types:
+            problems.add(where, f"load.column {column} ({columns[column]}) must be one of {list(allowed_types)} for mode {mode}")
+    period = raw.get("period", "day")
+    if period not in PERIOD_UNITS:
+        problems.add(where, f"load.period must be one of {list(PERIOD_UNITS)}, got {period!r}")
+        period = "day"
+    periods = raw.get("periods", 1)
+    if not isinstance(periods, int) or isinstance(periods, bool) or periods < 1:
+        problems.add(where, "load.periods must be a positive int")
+        periods = 1
+    return LoadSpec(
+        mode=mode,
+        column=column if isinstance(column, str) else None,
+        initial_value=_scalar(raw.get("initial_value")),
+        period=period,
+        periods=periods,
+    )
+
+
+def _load_bronze(directory: Path, connections: dict[str, dict], problems: _Problems) -> dict[str, BronzeTable]:
     tables: dict[str, BronzeTable] = {}
     for path in sorted(directory.glob("*.yml")):
         data = _read(path, problems)
@@ -273,10 +430,19 @@ def _load_bronze(directory: Path, problems: _Problems) -> dict[str, BronzeTable]
             problems.add(where, "table names must be lower_snake_case")
 
         source = data.get("source")
-        topic = source.get("topic") if isinstance(source, dict) else None
-        if not isinstance(source, dict) or set(source) - {"topic"} or not isinstance(topic, str) or topic.count(".") < 1:
-            problems.add(where, "source must be {topic: <server>.<schema>.<table>}")
-            topic = ""
+        jdbc: JdbcSource | None = None
+        if isinstance(source, dict) and set(source) == {"jdbc"}:
+            jdbc, topic = _jdbc_source(source["jdbc"], path.stem, where, connections, problems)
+        else:
+            topic = source.get("topic") if isinstance(source, dict) else None
+            if not isinstance(source, dict) or set(source) - {"topic"} or not isinstance(topic, str) or topic.count(".") < 1:
+                problems.add(
+                    where,
+                    "source must be {topic: <server>.<schema>.<table>} (Kafka CDC) or {jdbc: {connection, table | query}}",
+                )
+                topic = ""
+        if jdbc is None and "load" in data:
+            problems.add(where, "`load` is only supported for JDBC sources (source: {jdbc: ...})")
 
         columns = data.get("columns")
         if not isinstance(columns, dict) or not columns:
@@ -302,6 +468,8 @@ def _load_bronze(directory: Path, problems: _Problems) -> dict[str, BronzeTable]
             problems.add(where, "options supports only `repartition: <positive int>`")
             repartition = 10
 
+        load = _load_spec(data.get("load"), where, columns, problems) if jdbc is not None else LoadSpec()
+
         tables[path.stem] = BronzeTable(
             name=path.stem,
             topic=topic,
@@ -312,6 +480,8 @@ def _load_bronze(directory: Path, problems: _Problems) -> dict[str, BronzeTable]
             quality_rules=_rules(data, where, problems),
             enabled=data.get("enabled", True) is not False,
             path=path,
+            jdbc=jdbc,
+            load=load,
         )
     return tables
 
@@ -578,7 +748,8 @@ def load_metadata(directory: Path = METADATA_DIR) -> tuple[dict[str, BronzeTable
     problems = _Problems()
     if not (directory / "bronze").is_dir() or not (directory / "silver").is_dir():
         raise MetadataError(f"metadata directory {directory} must contain bronze/ and silver/")
-    bronze_all = _load_bronze(directory / "bronze", problems)
+    connections = _load_connections(directory / "connections.yml", problems)
+    bronze_all = _load_bronze(directory / "bronze", connections, problems)
     bronze = {name: t for name, t in bronze_all.items() if t.enabled}
     silver_all = _load_silver(directory / "silver", directory / "reference", bronze, problems)
     silver = {name: t for name, t in silver_all.items() if t.enabled}
@@ -596,3 +767,21 @@ def silver_tables(directory: Path = METADATA_DIR) -> dict[str, SilverTable]:
 
 def bronze_by_topic(directory: Path = METADATA_DIR) -> dict[str, BronzeTable]:
     return {t.topic: t for t in bronze_tables(directory).values()}
+
+
+def kafka_bronze_tables(directory: Path = METADATA_DIR) -> dict[str, BronzeTable]:
+    """Enabled bronze tables fed by a Debezium Kafka topic (jobs/bronze/kafka_to_bronze.py)."""
+    return {n: t for n, t in bronze_tables(directory).items() if t.source_type == "kafka"}
+
+
+def jdbc_bronze_tables(directory: Path = METADATA_DIR) -> dict[str, BronzeTable]:
+    """Enabled bronze tables read directly over JDBC (jobs/bronze/jdbc_to_bronze.py)."""
+    return {n: t for n, t in bronze_tables(directory).items() if t.source_type == "jdbc"}
+
+
+def jdbc_connections(directory: Path = METADATA_DIR) -> dict[str, dict[str, Any]]:
+    """Raw (unresolved ${VAR}) connection specs from metadata/connections.yml."""
+    problems = _Problems()
+    connections = _load_connections(directory / "connections.yml", problems)
+    problems.raise_if_any()
+    return connections

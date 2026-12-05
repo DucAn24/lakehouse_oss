@@ -1,7 +1,8 @@
 """Metadata-driven execution engine for Bronze and Silver tables.
 
 Reads table definitions from ``common.metadata`` (YAML under ``spark/app/metadata/``) and executes:
-  - Bronze: builds Debezium CDC schemas and enriches Kafka batches with standard technical metadata.
+  - Bronze: builds Debezium CDC schemas and enriches Kafka batches with standard technical metadata;
+    rows read directly over JDBC (common.jdbc) are wrapped in the same Debezium layout.
   - Silver: composes an OOP ``TransformPipeline`` (CDC dedup -> column projection -> row filters ->
     enrichments [lookup / built-in DataFrameTransform / custom_transform] -> derived columns ->
     standard silver metadata columns) and MERGEs the result into Iceberg.
@@ -23,10 +24,11 @@ from pyspark.sql.functions import (
     expr,
     from_json,
     lit,
+    struct,
     when,
     xxhash64,
 )
-from pyspark.sql.types import LongType, StringType, StructField, StructType, _parse_datatype_string
+from pyspark.sql.types import IntegerType, LongType, StringType, StructField, StructType, TimestampType, _parse_datatype_string
 
 from common.config import get_logger
 from common.metadata import (
@@ -106,6 +108,31 @@ def parse_bronze_kafka_df(df_kafka: DataFrame, spec: BronzeTable, batch_id: str 
             current_timestamp().alias("_ingested_at"),
             lit(resolved_batch).cast("string").alias("_batch_id"),
         )
+    )
+
+
+def build_bronze_jdbc_df(df_source: DataFrame, spec: BronzeTable, ts_ms: int, batch_id: str | None = None) -> DataFrame:
+    """Wrap rows read over JDBC in the Debezium bronze layout (same schema as ``parse_bronze_kafka_df``).
+
+    Every row becomes a snapshot read: ``before`` = NULL, ``after`` = the declared columns cast to their
+    YAML types, ``op`` = 'r', ``ts_ms`` = extraction time. ``_source_topic`` holds the JDBC source id
+    (``<connection>.<schema>.<table>``); the Kafka partition/offset columns are NULL and
+    ``_kafka_timestamp`` is the extraction time.
+    """
+    payload_schema = build_bronze_payload_schema(spec)
+    after = struct(*[col(f"`{f.name}`").cast(f.dataType).alias(f.name) for f in payload_schema.fields])
+    extracted = (lit(ts_ms) / 1000).cast(TimestampType())
+    return df_source.select(
+        lit(None).cast(payload_schema).alias("before"),
+        after.alias("after"),
+        lit("r").alias("op"),
+        lit(ts_ms).cast(LongType()).alias("ts_ms"),
+        lit(spec.topic).alias("_source_topic"),
+        lit(None).cast(IntegerType()).alias("_kafka_partition"),
+        lit(None).cast(LongType()).alias("_kafka_offset"),
+        extracted.alias("_kafka_timestamp"),
+        current_timestamp().alias("_ingested_at"),
+        lit(resolve_batch_id(batch_id)).cast("string").alias("_batch_id"),
     )
 
 

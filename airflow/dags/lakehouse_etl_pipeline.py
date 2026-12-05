@@ -3,9 +3,11 @@ lakehouse_etl_pipeline
 ======================
 Full medallion ETL pipeline for the e-commerce data lakehouse (Olist + Clickstream).
 
-Stage 1 – Kafka → Bronze
+Stage 1 – Kafka / JDBC → Bronze
     Reads all Debezium CDC topics declared in ``spark/app/metadata/bronze/*.yml`` and writes
-    Iceberg tables (Polaris catalog `lakehouse`, data on S3 / SeaweedFS).
+    Iceberg tables (Polaris catalog `lakehouse`, data on S3 / SeaweedFS); then, if any bronze YAML
+    has a ``source: {jdbc: ...}``, loads those tables straight from the database (full /
+    incremental / period, ``jobs/bronze/jdbc_to_bronze.py``).
 
 Stage 2 – Bronze → Silver  (runs after the Bronze quality gate)
     Dynamically generates one task per enabled table in ``spark/app/metadata/silver/*.yml``
@@ -34,9 +36,10 @@ from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOpe
 from airflow.sdk import TaskGroup
 
 from alerting import notify_failure
+from bronze_tasks import build_bronze_ingestion_tasks
 from gold_tasks import dbt_build
 from silver_tasks import build_silver_tasks
-from spark_submit_defaults import BRONZE_JOBS, OPS_JOBS, common_kwargs, dq_kwargs
+from spark_submit_defaults import OPS_JOBS, common_kwargs, dq_kwargs
 
 # ---------------------------------------------------------------------------
 # Default task arguments
@@ -55,7 +58,7 @@ DEFAULT_ARGS = {
 # ---------------------------------------------------------------------------
 with DAG(
     dag_id="lakehouse_etl_pipeline",
-    description="Kafka → Bronze → Silver → Gold medallion ETL (Olist + Clickstream)",
+    description="Kafka / JDBC → Bronze → Silver → Gold medallion ETL (Olist + Clickstream)",
     schedule="@daily",
     start_date=datetime(2024, 1, 1),
     catchup=False,
@@ -65,21 +68,14 @@ with DAG(
     doc_md=__doc__,
 ) as dag:
     # =========================================================================
-    # Stage 1: Kafka → Bronze
+    # Stage 1: Kafka / JDBC → Bronze
     # =========================================================================
     with TaskGroup("bronze_ingestion") as bronze_group:
-        kafka_to_bronze = SparkSubmitOperator(
-            task_id="kafka_to_bronze",
-            **common_kwargs(
-                "LakehouseKafkaToBronze",
-                f"{BRONZE_JOBS}/kafka_to_bronze.py",
-                application_args=["--batch-id", "{{ run_id }}"],
-            ),
-        )
+        ingestion_tasks = build_bronze_ingestion_tasks()
 
         dq_bronze = SparkSubmitOperator(task_id="dq_bronze", **dq_kwargs("bronze"))
 
-        kafka_to_bronze >> dq_bronze
+        ingestion_tasks[-1] >> dq_bronze
 
     # =========================================================================
     # Stage 2: Bronze → Silver  (tasks generated dynamically from metadata/silver/*.yml)

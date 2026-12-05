@@ -117,14 +117,23 @@ def _parse_table_registry() -> Dict[str, Dict[str, str]]:
 
 
 def _parse_bronze_topics() -> Dict[str, str]:
-    """Bronze table -> Debezium topic (e.g. 'olist.public.olist_orders') from metadata/bronze/*.yml."""
+    """Bronze table -> source id (Kafka topic or `<connection>.<table>` for JDBC) from metadata/bronze/*.yml."""
     bronze_yaml = _load_yaml_layer("bronze")
     if bronze_yaml:
-        return {
-            name: str(spec["source"]["topic"])
-            for name, spec in bronze_yaml.items()
-            if isinstance(spec.get("source"), dict) and spec["source"].get("topic")
-        }
+        result: Dict[str, str] = {}
+        for name, spec in bronze_yaml.items():
+            source = spec.get("source")
+            if not isinstance(source, dict):
+                continue
+            if source.get("topic"):
+                result[name] = str(source["topic"])
+            elif isinstance(source.get("jdbc"), dict):
+                jdbc = source["jdbc"]
+                conn = jdbc.get("connection")
+                if conn:
+                    table = jdbc.get("table")
+                    result[name] = f"{conn}.{table}" if table else f"{conn}.query.{name}"
+        return result
     return {k: str(v) for k, v in _registry_literals().get("_BRONZE_TOPICS", {}).items()}
 
 

@@ -267,6 +267,46 @@ class TestLineageBuilder:
         assert ("gold/dim_customer", "gold/fact_orders") in edges
         assert "silver/dim_customer" not in node_ids
 
+    def test_jdbc_bronze_tables_appear_in_lineage(self, monkeypatch, tmp_path):
+        import yaml
+
+        (tmp_path / "bronze").mkdir()
+        (tmp_path / "silver").mkdir()
+        (tmp_path / "bronze" / "erp_invoices.yml").write_text(
+            yaml.safe_dump(
+                {
+                    "table": "erp_invoices",
+                    "source": {"jdbc": {"connection": "erp", "table": "public.invoices"}},
+                    "columns": {"id": "int"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / "bronze" / "erp_summary.yml").write_text(
+            yaml.safe_dump(
+                {
+                    "table": "erp_summary",
+                    "source": {"jdbc": {"connection": "erp", "query": "SELECT id FROM public.invoices"}},
+                    "columns": {"id": "int"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("METADATA_DIR", str(tmp_path))
+        monkeypatch.setenv("TABLES_PY_PATH", str(tmp_path / "missing_tables.py"))
+        monkeypatch.setenv("DBT_MODELS_DIR", str(tmp_path / "missing_dbt"))
+
+        _make_app()
+        from core.lineage import LineageGraph
+
+        graph = LineageGraph().full_graph()
+        node_ids = {n["id"] for n in graph["nodes"]}
+        edges = {(e["source"], e["target"]) for e in graph["edges"]}
+
+        assert "source/erp" in node_ids
+        assert ("source/erp", "bronze/erp_invoices") in edges
+        assert ("source/erp", "bronze/erp_summary") in edges
+
 
 class TestMetadataRowCounts:
     def test_populates_bronze_silver_gold_row_counts_from_iceberg(self, monkeypatch):
