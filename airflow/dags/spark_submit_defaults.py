@@ -65,28 +65,26 @@ SPARK_CONF = {
 }
 
 # ---------------------------------------------------------------------------
-# Env vars forwarded into every spark-submit process
+# Non-secret env vars forwarded into every spark-submit process.
+# Secrets (AWS_SECRET_ACCESS_KEY, POLARIS_CLIENT_SECRET, POSTGRES_PASSWORD,
+# JDBC_*) are inherited directly at runtime from the Airflow container
+# environment by SparkSubmitHook (os.environ.copy()), keeping plaintext
+# credentials out of serialized DAG metadata in Postgres.
 # ---------------------------------------------------------------------------
 SPARK_ENV_VARS = {
     "AWS_ACCESS_KEY_ID": os.environ.get("AWS_ACCESS_KEY_ID", "admin"),
-    "AWS_SECRET_ACCESS_KEY": os.environ.get("AWS_SECRET_ACCESS_KEY", ""),
     "S3_ENDPOINT": os.environ.get("S3_ENDPOINT", "http://s3:8333"),
     "AWS_REGION": os.environ.get("AWS_REGION", "us-east-1"),
     "POLARIS_URI": os.environ.get("POLARIS_URI", "http://polaris:8181/api/catalog"),
     "POLARIS_CLIENT_ID": os.environ.get("POLARIS_CLIENT_ID", "root"),
-    "POLARIS_CLIENT_SECRET": os.environ.get("POLARIS_CLIENT_SECRET", ""),
     "ICEBERG_CATALOG": os.environ.get("ICEBERG_CATALOG", "lakehouse"),
     "TRINO_HOST": os.environ.get("TRINO_HOST", "trino"),
     "TRINO_PORT": os.environ.get("TRINO_PORT", "8080"),
     "TRINO_USER": os.environ.get("TRINO_USER", "admin"),
     "KAFKA_BROKER": os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"),
     "SPARK_SHUFFLE_PARTITIONS": os.environ.get("SPARK_SHUFFLE_PARTITIONS", "8"),
-    # Source database credentials for JDBC ingestion (${VAR}s of spark/app/metadata/connections.yml)
     "POSTGRES_USER": os.environ.get("POSTGRES_USER", "postgres"),
-    "POSTGRES_PASSWORD": os.environ.get("POSTGRES_PASSWORD", ""),
     "POSTGRES_DB": os.environ.get("POSTGRES_DB", "orders"),
-    # any JDBC_* variable of the airflow container (credentials of extra connections)
-    **{key: value for key, value in os.environ.items() if key.startswith("JDBC_")},
     # Makes the `common` package importable by the driver. Jobs use no Python UDFs, so
     # executors never import project code; ship common/ via --py-files if that changes.
     "PYTHONPATH": SPARK_APP_DIR,

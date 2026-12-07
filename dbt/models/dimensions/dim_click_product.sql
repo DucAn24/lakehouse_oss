@@ -11,6 +11,7 @@ select
     margin_usd,
     current_timestamp as etl_loaded_at
 from {{ source('silver', 'click_products') }}
+where product_id is not null and product_id <> -1
 
 union all
 

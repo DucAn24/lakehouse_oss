@@ -146,6 +146,40 @@ def current_watermark(spark: SparkSession, table: str, column: str) -> Any:
     return spark.table(table).select(spark_max(col(f"after.`{column}`"))).first()[0]
 
 
+def _overwrite_period_window(
+    spark: SparkSession,
+    bronze_df: DataFrame,
+    target: str,
+    table_name: str,
+    column: str,
+    window: tuple[datetime, datetime],
+) -> None:
+    """Atomically replace rows in ``[window[0], window[1])`` of ``target`` in one Iceberg snapshot."""
+    if not spark.catalog.tableExists(target):
+        append_rows(bronze_df, target)
+        return
+
+    lo, hi = window
+    view = f"_jdbc_period_{table_name}"
+    bronze_df.createOrReplaceTempView(view)
+    try:
+        # Disjoint non-foldable equi-keys keep Spark on a linear hash/sort-merge join while
+        # ensuring no target row matches a source row: every source row is INSERTed and only
+        # existing target rows inside [lo, hi) are DELETEd in one atomic Iceberg commit.
+        spark.sql(f"""
+            MERGE INTO {target} t
+            USING {view} s
+            ON (CASE WHEN t.op IS NOT NULL THEN -2 ELSE -4 END) = (CASE WHEN s.op IS NOT NULL THEN -1 ELSE -3 END)
+            WHEN NOT MATCHED THEN INSERT *
+            WHEN NOT MATCHED BY SOURCE
+                AND CAST(t.after.`{column}` AS TIMESTAMP) >= TIMESTAMP {sql_literal(lo)}
+                AND CAST(t.after.`{column}` AS TIMESTAMP) < TIMESTAMP {sql_literal(hi)}
+                THEN DELETE
+        """)
+    finally:
+        spark.catalog.dropTempView(view)
+
+
 @dataclass
 class LoadResult:
     table: str
@@ -242,14 +276,8 @@ def ingest_jdbc_table(
                 if rows_read or not spark.catalog.tableExists(target):
                     append_rows(bronze_df, target)
             else:
-                if spark.catalog.tableExists(target):
-                    lo, hi = window
-                    spark.sql(
-                        f"DELETE FROM {target} WHERE CAST(after.`{column}` AS TIMESTAMP) >= TIMESTAMP {sql_literal(lo)} "
-                        f"AND CAST(after.`{column}` AS TIMESTAMP) < TIMESTAMP {sql_literal(hi)}"
-                    )
-                if rows_read or not spark.catalog.tableExists(target):
-                    append_rows(bronze_df, target)
+                assert window is not None
+                _overwrite_period_window(spark, bronze_df, target, spec.name, column, window)
         finally:
             bronze_df.unpersist()
         row_count = spark.table(target).count() if spark.catalog.tableExists(target) else 0

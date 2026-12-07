@@ -11,6 +11,7 @@ select
     marketing_opt_in,
     current_timestamp as etl_loaded_at
 from {{ source('silver', 'click_customers') }}
+where customer_id is not null and customer_id <> -1
 
 union all
 

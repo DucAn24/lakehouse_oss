@@ -34,7 +34,10 @@ models:
               arguments:
                 values: [COMPLETED, IN_PROGRESS, PENDING, FAILED, OTHER]
       - name: total_payment_value
+        description: Order payment amount allocated proportionally to this item by total_item_value share (additive across items and orders).
         data_tests: [non_negative]
+      - name: payment_installments
+        description: Maximum installment count across payment methods on the parent order (non-additive order attribute).
 
   - name: fact_reviews
     description: Olist order reviews, one row per (review_id, order_id).

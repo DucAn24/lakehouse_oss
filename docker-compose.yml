@@ -328,7 +328,7 @@ services:
       - -c
       - |
         airflow db migrate
-        airflow users create -u airflow -p airflow -f Airflow -l Admin -r Admin -e airflow@example.com || true
+        airflow users create -u "$$AIRFLOW_ADMIN_USER" -p "$$AIRFLOW_ADMIN_PASSWORD" -f Airflow -l Admin -r Admin -e airflow@example.com || true
         airflow api-server -p 8080 &
         airflow dag-processor &
         if [ "$${AIRFLOW_ENABLE_TRIGGERER:-false}" = "true" ]; then
@@ -343,6 +343,8 @@ services:
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?Set AIRFLOW_FERNET_KEY in .env}
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:-airflow}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?Set AIRFLOW_ADMIN_PASSWORD in .env}
       AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
       AIRFLOW__CORE__PARALLELISM: ${AIRFLOW_PARALLELISM:-2}
       AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: ${AIRFLOW_MAX_ACTIVE_TASKS:-1}

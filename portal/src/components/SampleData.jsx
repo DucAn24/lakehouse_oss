@@ -1,18 +1,40 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { catalogAPI } from '../api'
 
 export default function SampleData({ layer, table }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const abortRef = useRef(null)
+
+  useEffect(() => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setData(null)
+    setError(null)
+    setLoading(false)
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [layer, table])
 
   const load = () => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
     setLoading(true)
     setError(null)
-    catalogAPI.tableSample(layer, table)
-      .then(setData)
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false))
+    catalogAPI.tableSample(layer, table, { signal: controller.signal })
+      .then(res => {
+        if (!controller.signal.aborted) setData(res)
+      })
+      .catch(e => {
+        if (e?.name !== 'AbortError' && !controller.signal.aborted) setError(e.message)
+      })
+      .finally(() => {
+        if (abortRef.current === controller) setLoading(false)
+      })
   }
 
   if (!data && !loading && !error) {

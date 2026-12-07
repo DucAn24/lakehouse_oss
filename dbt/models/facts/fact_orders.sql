@@ -4,8 +4,8 @@
 with payments as (
     select
         order_id,
-        sum(payment_value) as total_payment_value,
-        sum(payment_installments) as payment_installments,
+        sum(payment_value) as order_payment_value,
+        max(payment_installments) as payment_installments,
         min_by(payment_type, payment_sequential) as primary_payment_type
     from {{ source('silver', 'olist_order_payments') }}
     group by order_id
@@ -20,6 +20,8 @@ items as (
         i.price,
         i.freight_value,
         i.total_item_value,
+        sum(i.total_item_value) over (partition by i.order_id) as order_items_value,
+        count(*) over (partition by i.order_id) as order_item_count,
         i.shipping_limit_date,
         o.order_status,
         o.order_purchase_timestamp,
@@ -59,7 +61,14 @@ select
     items.total_item_value,
     items.actual_delivery_days,
     items.delivery_delay_days,
-    coalesce(p.total_payment_value, 0) as total_payment_value,
+    round(
+        case
+            when coalesce(items.order_items_value, 0) > 0
+                then coalesce(p.order_payment_value, 0) * (items.total_item_value / items.order_items_value)
+            else coalesce(p.order_payment_value, 0) / cast(items.order_item_count as double)
+        end,
+        2
+    ) as total_payment_value,
     cast(coalesce(p.payment_installments, 0) as integer) as payment_installments,
     coalesce(p.primary_payment_type, 'UNKNOWN') as primary_payment_type,
     items.order_purchase_timestamp,

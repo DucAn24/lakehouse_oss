@@ -13,9 +13,15 @@ _BLOCKED_KEYWORDS = re.compile(
     r"\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|TRUNCATE|MERGE|REPLACE|GRANT|REVOKE|CALL|EXECUTE|PREPARE|DEALLOCATE)\b",
     re.IGNORECASE,
 )
-_BLOCKED_SCHEMAS = re.compile(r"\b(system|information_schema)\s*\.", re.IGNORECASE)
+_BLOCKED_SCHEMAS = re.compile(r'(?:"|\b)(system|information_schema)"?\s*\.', re.IGNORECASE)
+_SINGLE_QUOTED_LITERAL = re.compile(r"'(?:''|[^'])*'")
 _READ_QUERY_START = re.compile(r"^(SELECT|WITH)\b", re.IGNORECASE)
 _MAX_QUERY_LIMIT = 1000
+
+
+def _strip_single_quoted_literals(sql: str) -> str:
+    """Replace single-quoted ANSI SQL literals (handling '' escapes) with empty quotes."""
+    return _SINGLE_QUOTED_LITERAL.sub("''", sql)
 
 
 class QueryValidationError(ValueError):
@@ -42,10 +48,11 @@ def is_safe_query(sql: str) -> tuple[bool, str]:
     if not _READ_QUERY_START.match(statement):
         return False, "Only SELECT queries are permitted."
 
-    match = _BLOCKED_KEYWORDS.search(sql)
+    stripped = _strip_single_quoted_literals(statement)
+    match = _BLOCKED_KEYWORDS.search(stripped)
     if match:
         return False, f"Operation '{match.group().upper()}' is not allowed. Only SELECT queries are permitted."
-    if _BLOCKED_SCHEMAS.search(sql):
+    if _BLOCKED_SCHEMAS.search(stripped):
         return False, "Access to system schemas is not allowed."
     return True, ""
 

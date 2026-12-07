@@ -11,7 +11,7 @@ on:
 # Never cancel when called from CD: a cancelled CI run would silently skip publishing that commit.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/master' }}
+  cancel-in-progress: ${{ github.workflow != 'CD' && github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read

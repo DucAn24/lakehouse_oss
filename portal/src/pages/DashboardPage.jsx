@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Bar, Chart, Doughnut } from 'react-chartjs-2'
 import { dashboardAPI } from '../api'
 import {
@@ -51,12 +51,21 @@ export default function DashboardPage() {
   const [clickData, setClickData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const abortRef = useRef(null)
 
   useEffect(() => {
+    const controller = new AbortController()
     dashboardAPI
-      .filters()
-      .then(setFilterMeta)
-      .catch(() => {})
+      .filters({ signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setFilterMeta(res)
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          // Leave filter dropdowns empty if metadata fails
+        }
+      })
+    return () => controller.abort()
   }, [])
 
   const olistParams = useMemo(
@@ -82,26 +91,35 @@ export default function DashboardPage() {
   )
 
   const loadData = useCallback(async () => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
     setLoading(true)
     setError(null)
     try {
       const needOlist = activeTab === 'overview' || activeTab === 'olist'
       const needClick = activeTab === 'overview' || activeTab === 'clickstream'
       const [olistRes, clickRes] = await Promise.all([
-        needOlist ? dashboardAPI.olist(olistParams) : Promise.resolve(null),
-        needClick ? dashboardAPI.clickstream(clickParams) : Promise.resolve(null),
+        needOlist ? dashboardAPI.olist(olistParams, { signal: controller.signal }) : Promise.resolve(null),
+        needClick ? dashboardAPI.clickstream(clickParams, { signal: controller.signal }) : Promise.resolve(null),
       ])
+      if (controller.signal.aborted) return
       if (olistRes) setOlistData(olistRes)
       if (clickRes) setClickData(clickRes)
     } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) return
       setError(err.message || 'Failed to load Gold layer analytics')
     } finally {
-      setLoading(false)
+      if (abortRef.current === controller) {
+        setLoading(false)
+      }
     }
   }, [activeTab, olistParams, clickParams])
 
   useEffect(() => {
     loadData()
+    return () => abortRef.current?.abort()
   }, [loadData])
 
   const updateFilter = (key, value) => {
@@ -410,7 +428,7 @@ export default function DashboardPage() {
               ⚡ {totalExecMs} ms
             </span>
           )}
-          <button type="button" className="btn" onClick={loadData} disabled={loading}>
+          <button type="button" className="btn" onClick={() => loadData()} disabled={loading}>
             {loading ? '⏳ Refreshing…' : '↻ Refresh'}
           </button>
         </div>
@@ -609,7 +627,11 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {loading && !olistData && !clickData ? (
+      {loading && (
+        (activeTab === 'olist' && !olistData) ||
+        (activeTab === 'clickstream' && !clickData) ||
+        (activeTab === 'overview' && !olistData && !clickData)
+      ) ? (
         <div className="loading-container">
           <div className="spinner" />
           <span>Querying lakehouse.gold.* star schema on Trino…</span>

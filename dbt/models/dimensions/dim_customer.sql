@@ -6,6 +6,7 @@ with customers as (
         *,
         row_number() over (partition by customer_unique_id order by customer_id) as row_num
     from {{ source('silver', 'olist_customers') }}
+    where customer_unique_id is not null and customer_unique_id <> 'UNKNOWN'
 )
 
 select

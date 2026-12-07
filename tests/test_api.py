@@ -114,6 +114,23 @@ class TestDynamicApi:
         body = resp.json()
         assert "sql_files" in body
 
+    def test_sql_templates_have_no_trailing_limit_and_are_safe(self, monkeypatch):
+        import re
+        from pathlib import Path
+
+        _load_api_app(monkeypatch)
+        from core.database import is_safe_query
+
+        sql_dir = Path(API_DIR) / "sql"
+        sql_files = sorted(sql_dir.glob("*.sql"))
+        assert sql_files
+        for path in sql_files:
+            raw = path.read_text(encoding="utf-8").strip()
+            body = "\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("--")).strip()
+            assert not re.search(r"\bLIMIT\s+\d+\s*;?\s*$", body, re.IGNORECASE), f"{path.name} has hardcoded LIMIT"
+            ok, reason = is_safe_query(body)
+            assert ok, f"{path.name} failed is_safe_query: {reason}"
+
 
 class TestChat:
     def test_chat_suggestions(self, client):
@@ -170,6 +187,31 @@ class TestSqlSecurityGuardrails:
         fn = describe_table.func if hasattr(describe_table, "func") else describe_table
         res = fn("dim_customer; DROP TABLE x")
         assert "error" in res
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT * FROM lakehouse.gold.fact_orders WHERE order_status = 'CREATE'",
+            "SELECT * FROM lakehouse.gold.fact_reviews WHERE review_comment_message LIKE '%update%'",
+            "SELECT 'it''s an update or delete' AS note",
+        ],
+    )
+    def test_allows_blocked_words_inside_string_literals(self, client, sql):
+        resp = client.post("/sql/execute", json={"sql": sql, "limit": 10})
+        assert resp.status_code == 200
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT 'a\\' ; DROP TABLE x",
+            "SELECT 'unclosed DROP TABLE x",
+            'SELECT * FROM "system".runtime.nodes',
+            'SELECT * FROM "information_schema".tables',
+        ],
+    )
+    def test_blocks_injection_and_quoted_system_schemas(self, client, sql):
+        resp = client.post("/sql/execute", json={"sql": sql, "limit": 10})
+        assert resp.status_code == 400
 
 
 class TestDynamicSqlFilters:
