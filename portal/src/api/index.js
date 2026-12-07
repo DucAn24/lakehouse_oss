@@ -13,8 +13,8 @@ function buildQueryString(params = {}) {
   return str ? `?${str}` : '';
 }
 
-async function fetchJSON(url) {
-  const res = await fetch(url);
+async function fetchJSON(url, { signal } = {}) {
+  const res = await fetch(url, { signal });
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`${res.status}: ${text}`);
@@ -22,11 +22,12 @@ async function fetchJSON(url) {
   return res.json();
 }
 
-async function postJSON(url, body) {
+async function postJSON(url, body, { signal } = {}) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   });
   if (!res.ok) {
     const text = await res.text();
@@ -37,39 +38,40 @@ async function postJSON(url, body) {
 
 // ---- Catalog API ----
 export const catalogAPI = {
-  tables:       (layer) => fetchJSON(`${CATALOG_BASE}/tables${layer ? `?layer=${layer}` : ''}`),
-  tableDetail:  (layer, table) => fetchJSON(`${CATALOG_BASE}/tables/${layer}/${table}`),
-  tableSample:  (layer, table) => fetchJSON(`${CATALOG_BASE}/tables/${layer}/${table}/sample`),
-  tableSnapshots: (layer, table) => fetchJSON(`${CATALOG_BASE}/tables/${layer}/${table}/snapshots`),
-  tableHistory: (layer, table) => fetchJSON(`${CATALOG_BASE}/tables/${layer}/${table}/history`),
-  tableProperties: (layer, table) => fetchJSON(`${CATALOG_BASE}/tables/${layer}/${table}/properties`),
-  search:       (q) => fetchJSON(`${CATALOG_BASE}/search?q=${encodeURIComponent(q)}`),
-  lineage:      () => fetchJSON(`${CATALOG_BASE}/lineage`),
-  tableLineage: (table) => fetchJSON(`${CATALOG_BASE}/lineage/${table}`),
-  stats:        () => fetchJSON(`${CATALOG_BASE}/stats`),
-  invalidateCache: () => fetch(`${CATALOG_BASE}/cache/invalidate`, {
+  tables:       (layer, opts) => fetchJSON(`${CATALOG_BASE}/tables${layer ? `?layer=${encodeURIComponent(layer)}` : ''}`, opts),
+  tableDetail:  (layer, table, opts) => fetchJSON(`${CATALOG_BASE}/tables/${encodeURIComponent(layer)}/${encodeURIComponent(table)}`, opts),
+  tableSample:  (layer, table, opts) => fetchJSON(`${CATALOG_BASE}/tables/${encodeURIComponent(layer)}/${encodeURIComponent(table)}/sample`, opts),
+  tableSnapshots: (layer, table, opts) => fetchJSON(`${CATALOG_BASE}/tables/${encodeURIComponent(layer)}/${encodeURIComponent(table)}/snapshots`, opts),
+  tableHistory: (layer, table, opts) => fetchJSON(`${CATALOG_BASE}/tables/${encodeURIComponent(layer)}/${encodeURIComponent(table)}/history`, opts),
+  tableProperties: (layer, table, opts) => fetchJSON(`${CATALOG_BASE}/tables/${encodeURIComponent(layer)}/${encodeURIComponent(table)}/properties`, opts),
+  search:       (q, opts) => fetchJSON(`${CATALOG_BASE}/search?q=${encodeURIComponent(q)}`, opts),
+  lineage:      (opts) => fetchJSON(`${CATALOG_BASE}/lineage`, opts),
+  tableLineage: (table, opts) => fetchJSON(`${CATALOG_BASE}/lineage/${encodeURIComponent(table)}`, opts),
+  stats:        (opts) => fetchJSON(`${CATALOG_BASE}/stats`, opts),
+  invalidateCache: (opts = {}) => fetch(`${CATALOG_BASE}/cache/invalidate`, {
     method: 'POST',
     headers: { 'X-Requested-With': 'catalog-portal' },
+    signal: opts.signal,
   }).then(r => { if (!r.ok) throw new Error(`${r.status}`); return r.json(); }),
 };
 
 // ---- Chat API (existing fastapi service) ----
 export const chatAPI = {
-  send:        (message, conversation_id = 'default') =>
-    postJSON(`${CHAT_BASE}/chat`, { message, conversation_id }),
-  history:     (conversation_id = 'default') =>
-    fetchJSON(`${CHAT_BASE}/chat/history?conversation_id=${conversation_id}`),
-  reset:       (conversation_id = 'default') =>
-    postJSON(`${CHAT_BASE}/chat/reset`, { conversation_id }),
-  suggestions: () =>
-    fetchJSON(`${CHAT_BASE}/chat/suggestions`),
-  executeSql:  (sql, limit = 100) =>
-    postJSON(`${CHAT_BASE}/sql/execute`, { sql, limit }),
+  send:        (message, conversation_id = 'default', opts) =>
+    postJSON(`${CHAT_BASE}/chat`, { message, conversation_id }, opts),
+  history:     (conversation_id = 'default', opts) =>
+    fetchJSON(`${CHAT_BASE}/chat/history?conversation_id=${encodeURIComponent(conversation_id)}`, opts),
+  reset:       (conversation_id = 'default', opts) =>
+    postJSON(`${CHAT_BASE}/chat/reset`, { conversation_id }, opts),
+  suggestions: (opts) =>
+    fetchJSON(`${CHAT_BASE}/chat/suggestions`, opts),
+  executeSql:  (sql, limit = 100, opts) =>
+    postJSON(`${CHAT_BASE}/sql/execute`, { sql, limit }, opts),
 };
 
 // ---- Gold Layer Analytics Dashboard API ----
 export const dashboardAPI = {
-  filters:     () => fetchJSON(`${DASHBOARD_BASE}/filters`),
-  olist:       (params) => fetchJSON(`${DASHBOARD_BASE}/olist${buildQueryString(params)}`),
-  clickstream: (params) => fetchJSON(`${DASHBOARD_BASE}/clickstream${buildQueryString(params)}`),
+  filters:     (opts) => fetchJSON(`${DASHBOARD_BASE}/filters`, opts),
+  olist:       (params, opts) => fetchJSON(`${DASHBOARD_BASE}/olist${buildQueryString(params)}`, opts),
+  clickstream: (params, opts) => fetchJSON(`${DASHBOARD_BASE}/clickstream${buildQueryString(params)}`, opts),
 };

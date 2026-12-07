@@ -95,7 +95,7 @@ class SqlExecuteRequest(BaseModel):
     limit: int = Field(default=100, ge=1, le=1000)
 
 @app.post("/sql/execute", dependencies=[Depends(verify_api_key)])
-async def execute_sql_direct(request: SqlExecuteRequest):
+def execute_sql_direct(request: SqlExecuteRequest):
     """Execute raw SQL on Trino (SELECT only)."""
     try:
         start = time.time()
@@ -111,7 +111,7 @@ async def execute_sql_direct(request: SqlExecuteRequest):
 
 # Gold-layer BI Dashboard endpoints
 @app.get("/dashboard/filters", dependencies=[Depends(verify_api_key)])
-async def dashboard_filters():
+def dashboard_filters():
     """Return available Gold-layer dimension filter options and date bounds."""
     try:
         return get_dashboard_filters()
@@ -124,7 +124,7 @@ async def dashboard_filters():
 
 
 @app.get("/dashboard/olist", dependencies=[Depends(verify_api_key)])
-async def dashboard_olist(
+def dashboard_olist(
     date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD"),
     date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD"),
     region: Optional[str] = Query(None, description="Customer region"),
@@ -154,7 +154,7 @@ async def dashboard_olist(
 
 
 @app.get("/dashboard/clickstream", dependencies=[Depends(verify_api_key)])
-async def dashboard_clickstream(
+def dashboard_clickstream(
     date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD"),
     date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD"),
     country: Optional[str] = Query(None, description="Customer country"),
@@ -186,7 +186,7 @@ async def dashboard_clickstream(
 
 # Dynamic endpoint
 @app.get("/api/v1/{sql_file_name}", dependencies=[Depends(verify_api_key)])
-async def get_data_universal(
+def get_data_universal(
     sql_file_name: str,
     request: Request,
     limit: int = Query(50, ge=1, le=1000, description="Limit results")
@@ -211,7 +211,7 @@ async def get_data_universal(
 
 # Get schema information
 @app.get("/api/v1/{sql_file_name}/schema", dependencies=[Depends(verify_api_key)])
-async def get_schema_endpoint(sql_file_name: str):
+def get_schema_endpoint(sql_file_name: str):
 
     if not validate_sql_file_exists(sql_file_name):
         raise HTTPException(status_code=404, detail=f"SQL file {sql_file_name} not found")
@@ -219,7 +219,7 @@ async def get_schema_endpoint(sql_file_name: str):
     return get_sql_schema(sql_file_name)
 
 @app.get("/apis", dependencies=[Depends(verify_api_key)])
-async def list_apis():
+def list_apis():
     return {
         "endpoint": "/api/v1/{sql_file_name}",
         "sql_files": get_available_sql_files(),
@@ -238,7 +238,7 @@ async def list_apis():
 
 # Chatbot endpoints
 @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(verify_api_key)])
-async def chat_with_bot(request: ChatRequest):
+def chat_with_bot(request: ChatRequest):
     try:
         logger.info(f"Chat request received: {request.message[:50]}...")
         chatbot = get_chatbot()
@@ -267,7 +267,7 @@ async def chat_with_bot(request: ChatRequest):
 
 
 @app.post("/chat/reset", dependencies=[Depends(verify_api_key)])
-async def reset_chat(request: ChatSessionRequest = ChatSessionRequest()):
+def reset_chat(request: ChatSessionRequest = ChatSessionRequest()):
     chatbot = get_chatbot()
     chatbot.reset(request.conversation_id)
     return {
@@ -278,7 +278,7 @@ async def reset_chat(request: ChatSessionRequest = ChatSessionRequest()):
 
 
 @app.get("/chat/history", dependencies=[Depends(verify_api_key)])
-async def get_chat_history(conversation_id: str = Query("default", min_length=1, max_length=128)):
+def get_chat_history(conversation_id: str = Query("default", min_length=1, max_length=128)):
     chatbot = get_chatbot()
     return {
         "history": chatbot.get_history(conversation_id),

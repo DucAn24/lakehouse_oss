@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import traceback
 from collections import OrderedDict
@@ -343,6 +344,7 @@ class DataChatbot:
         self.agent = create_react_agent(self.llm, self.tools)
 
         self.chat_histories: OrderedDict[str, List] = OrderedDict()
+        self._history_lock = threading.Lock()
         logger.info("DataChatbot initialized successfully")
 
     @staticmethod
@@ -361,8 +363,10 @@ class DataChatbot:
             conversation_key = self._conversation_key(conversation_id)
             logger.info(f"Received message: {user_message[:100]}...")
 
+            with self._history_lock:
+                history_snapshot = list(self.chat_histories.get(conversation_key, []))
             messages = [SystemMessage(content=build_system_prompt())]
-            messages.extend(self.chat_histories.get(conversation_key, []))
+            messages.extend(history_snapshot)
             messages.append(HumanMessage(content=user_message))
 
             logger.info("Invoking agent...")
@@ -380,12 +384,13 @@ class DataChatbot:
                 if queries:  # the UI renders the SQL from `queries`
                     last_response = _SQL_BLOCK.sub("", last_response).strip()
 
-                history = self.chat_histories.setdefault(conversation_key, [])
-                history.extend((HumanMessage(content=user_message), AIMessage(content=last_response)))
-                self.chat_histories[conversation_key] = history[-20:]
-                self.chat_histories.move_to_end(conversation_key)
-                while len(self.chat_histories) > MAX_CHAT_SESSIONS:
-                    self.chat_histories.popitem(last=False)
+                with self._history_lock:
+                    history = self.chat_histories.setdefault(conversation_key, [])
+                    history.extend((HumanMessage(content=user_message), AIMessage(content=last_response)))
+                    self.chat_histories[conversation_key] = history[-20:]
+                    self.chat_histories.move_to_end(conversation_key)
+                    while len(self.chat_histories) > MAX_CHAT_SESSIONS:
+                        self.chat_histories.popitem(last=False)
 
                 logger.info(f"Response: {str(last_response)[:100]}...")
                 return last_response, queries
@@ -451,11 +456,16 @@ class DataChatbot:
         )
 
     def reset(self, conversation_id: str = "default"):
-        self.chat_histories.pop(self._conversation_key(conversation_id), None)
+        key = self._conversation_key(conversation_id)
+        with self._history_lock:
+            self.chat_histories.pop(key, None)
 
     def get_history(self, conversation_id: str = "default") -> List[Dict]:
+        key = self._conversation_key(conversation_id)
+        with self._history_lock:
+            msgs = list(self.chat_histories.get(key, []))
         history = []
-        for msg in self.chat_histories.get(self._conversation_key(conversation_id), []):
+        for msg in msgs:
             if isinstance(msg, HumanMessage):
                 history.append({"role": "user", "content": msg.content})
             elif isinstance(msg, AIMessage) and msg.content:
@@ -465,10 +475,13 @@ class DataChatbot:
 
 # Singleton
 _chatbot_instance = None
+_chatbot_lock = threading.Lock()
 
 
 def get_chatbot() -> DataChatbot:
     global _chatbot_instance
     if _chatbot_instance is None:
-        _chatbot_instance = DataChatbot()
+        with _chatbot_lock:
+            if _chatbot_instance is None:
+                _chatbot_instance = DataChatbot()
     return _chatbot_instance

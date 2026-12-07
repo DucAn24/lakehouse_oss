@@ -5,7 +5,10 @@ const PAGE_SIZE = 50
 
 function csvCell(value) {
   if (value === null || value === undefined) return ''
-  const str = String(value)
+  let str = String(value)
+  if (typeof value !== 'number' && /^[=+\-@\t\r]/.test(str) && !/^-?\d+(?:\.\d+)?$/.test(str)) {
+    str = `'${str}`
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`
   }

@@ -18,24 +18,35 @@ export default function LineagePage() {
   const focusTable = searchParams.get('focus')
 
   useEffect(() => {
+    const controller = new AbortController()
     setLoading(true)
     const fetcher = focusTable
-      ? catalogAPI.tableLineage(focusTable)
-      : catalogAPI.lineage()
+      ? catalogAPI.tableLineage(focusTable, { signal: controller.signal })
+      : catalogAPI.lineage({ signal: controller.signal })
 
     fetcher
       .then(data => {
-        // Mark focused/upstream/downstream nodes
-        if (focusTable && data.focus) {
-          data.nodes = data.nodes.map(n => ({
-            ...n,
-            highlight: data.focus?.includes(n.id),
-          }))
-        }
-        setGraph(data)
+        if (controller.signal.aborted) return
+        // Mark focused/upstream/downstream nodes without mutating response in place
+        const nextGraph = focusTable && data?.focus
+          ? {
+              ...data,
+              nodes: (data.nodes || []).map(n => ({
+                ...n,
+                highlight: data.focus?.includes(n.id),
+              })),
+            }
+          : data
+        setGraph(nextGraph)
       })
-      .catch(err => console.error(err))
-      .finally(() => setLoading(false))
+      .catch(err => {
+        if (err?.name !== 'AbortError') console.error(err)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+
+    return () => controller.abort()
   }, [focusTable])
 
   const handleNodeClick = (nodeData) => {
