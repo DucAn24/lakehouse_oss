@@ -11,6 +11,7 @@ select
     seller_longitude,
     current_timestamp as etl_loaded_at
 from {{ source('silver', 'olist_sellers') }}
+where seller_id is not null and seller_id <> 'UNKNOWN'
 
 union all
 

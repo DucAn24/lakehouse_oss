@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { marked } from 'marked'
+import DOMPurify from 'dompurify'
 import { chatAPI } from '../api'
 import QueryResultBlock from '../components/QueryResultBlock'
 
@@ -23,21 +24,33 @@ function escapeHtml(str) {
 
 const safeRenderer = new marked.Renderer()
 safeRenderer.html = ({ text }) => escapeHtml(text)
-safeRenderer.link = ({ href, title, tokens }) => {
-  const label = safeRenderer.parser.parseInline(tokens)
-  if (!href || !/^(https?:\/\/|\/)/i.test(href)) {
+safeRenderer.image = ({ text }) => escapeHtml(text || '')
+safeRenderer.link = function ({ href, title, tokens }) {
+  const label = this.parser.parseInline(tokens)
+  if (!href || !/^(https?:\/\/|\/(?!\/))/i.test(href)) {
     return label
   }
   const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
   return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${label}</a>`
 }
 
+const SANITIZE_OPTIONS = {
+  ALLOWED_TAGS: [
+    'p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'blockquote',
+    'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'a',
+  ],
+  ALLOWED_ATTR: ['href', 'title', 'target', 'rel'],
+  ALLOW_DATA_ATTR: false,
+}
+
 function parseMarkdown(text) {
-  return marked.parse(text || '', {
+  const rawHtml = marked.parse(text || '', {
     breaks: true,
     gfm: true,
     renderer: safeRenderer,
   })
+  return DOMPurify.sanitize(rawHtml, SANITIZE_OPTIONS)
 }
 
 export default function ChatPage() {

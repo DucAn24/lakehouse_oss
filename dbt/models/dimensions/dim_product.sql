@@ -29,6 +29,7 @@ select
     end as weight_category,
     current_timestamp as etl_loaded_at
 from {{ source('silver', 'olist_products') }}
+where product_id is not null and product_id <> 'UNKNOWN'
 
 union all
 

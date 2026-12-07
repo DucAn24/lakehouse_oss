@@ -255,7 +255,10 @@ def test_fact_orders_grain_and_foreign_keys(gold):
     rows = {(r.order_id, r.order_item_id): r for r in df.collect()}
     assert rows[("o1", 1)].status_category == "COMPLETED"
     assert rows[("o2", 1)].status_category == "IN_PROGRESS"
-    assert rows[("o1", 1)].total_payment_value == pytest.approx(160.0)
+    assert rows[("o1", 1)].total_payment_value == pytest.approx(106.67)
+    assert rows[("o1", 2)].total_payment_value == pytest.approx(53.33)
+    assert rows[("o1", 1)].total_payment_value + rows[("o1", 2)].total_payment_value == pytest.approx(160.0)
+    assert rows[("o1", 1)].payment_installments == 3
     assert rows[("o1", 1)].date_sk == 20180101
 
 

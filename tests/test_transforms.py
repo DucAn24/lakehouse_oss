@@ -72,6 +72,34 @@ def test_extract_cdc_latest_one_row_per_key(spark):
     assert [(r.id, r.value) for r in rows] == [("a", "v3")]
 
 
+def _cdc_with_offset(spark, rows):
+    """rows: (op, ts_ms, offset, id, value) -> Debezium-like frame with _kafka_offset."""
+    return spark.createDataFrame(
+        [(op, ts, offset, (i, None) if op == "d" else None, (i, v) if op != "d" else None) for op, ts, offset, i, v in rows],
+        "op string, ts_ms long, _kafka_offset long, before struct<id:string,value:string>, after struct<id:string,value:string>",
+    )
+
+
+def test_extract_cdc_latest_breaks_same_ms_update_tie_by_kafka_offset(spark):
+    df = _cdc_with_offset(spark, [("u", 5, 11, "a", "newer"), ("u", 5, 10, "a", "older")])
+    out = extract_cdc_latest(df, key_cols=["id"])
+    assert "_kafka_offset" not in out.columns
+    assert "_cdc_offset" not in out.columns
+    assert [(r.id, r.value) for r in out.collect()] == [("a", "newer")]
+
+
+def test_extract_cdc_latest_same_ms_reinsert_after_delete_preserved_by_offset(spark):
+    df = _cdc_with_offset(spark, [("c", 1, 1, "a", "v1"), ("d", 5, 10, "a", None), ("c", 5, 11, "a", "v2")])
+    out = extract_cdc_latest(df, key_cols=["id"])
+    assert [(r.id, r.value) for r in out.collect()] == [("a", "v2")]
+
+
+def test_extract_cdc_latest_same_ms_delete_after_update_dropped_by_offset(spark):
+    df = _cdc_with_offset(spark, [("c", 1, 1, "a", "v1"), ("u", 5, 10, "a", "v2"), ("d", 5, 11, "a", None)])
+    out = extract_cdc_latest(df, key_cols=["id"])
+    assert out.collect() == []
+
+
 def test_record_metric_writes_a_row(spark):
     from common.tables import METRICS_TABLE
 

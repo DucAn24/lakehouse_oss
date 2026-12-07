@@ -41,6 +41,7 @@ from common.metadata import (
 from common.quality import validate_table
 from common.tables import METRICS_TABLE
 from common.transforms import CdcDedupTransform
+from common.writers import snapshot_ids
 from jobs.bronze.jdbc_to_bronze import main as jdbc_cli_main
 
 
@@ -468,8 +469,24 @@ def test_jdbc_period_load_overwrites_only_target_window(spark, tmp_table):
         target=tmp_table,
     )
     assert (r3.rows_read, r3.row_count) == (1, 2)
+    assert len(snapshot_ids(spark, tmp_table)) == 3  # atomic replace: 1 snapshot per run
     got = {(r.id, r.val) for r in spark.table(tmp_table).select("after.*").collect()}
     assert got == {(1, "d1_fixed"), (3, "d2_keep")}
 
     metric = _metric(spark, "jdbc_period_unit")
     assert (metric.write_mode, metric.row_count, metric.rows_inserted) == ("overwrite_window", 2, 1)
+
+    # Empty backfill window atomically deletes Day 1 while preserving Day 2
+    r4 = ingest_jdbc_table(
+        spark,
+        spec,
+        start="2026-01-01",
+        end="2026-01-02",
+        reader=make_reader([]),
+        now=datetime(2026, 1, 4, 6, 0),
+        target=tmp_table,
+    )
+    assert (r4.rows_read, r4.row_count) == (0, 1)
+    assert len(snapshot_ids(spark, tmp_table)) == 4
+    got_after_empty = {(r.id, r.val) for r in spark.table(tmp_table).select("after.*").collect()}
+    assert got_after_empty == {(3, "d2_keep")}

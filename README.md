@@ -288,7 +288,7 @@ A modern single-page web portal running on port `3002` under the `apps` profile 
 
 | Service | Host Port | Internal Port | Purpose | Default Credentials |
 |---|---|---|---|---|
-| **Airflow Webserver** | [localhost:8084](http://localhost:8084) | `8080` | DAG orchestration & pipeline tracking | `airflow` / `airflow` |
+| **Airflow Webserver** | [localhost:8084](http://localhost:8084) | `8080` | DAG orchestration & pipeline tracking | `AIRFLOW_ADMIN_USER` / `AIRFLOW_ADMIN_PASSWORD` |
 | **Spark Master UI** | [localhost:8080](http://localhost:8080) | `8080` | Spark cluster & job execution status | — |
 | **Trino Coordinator** | [localhost:8081](http://localhost:8081) | `8080` | Distributed SQL query engine | `admin` (no password) |
 | **Polaris (Iceberg REST)** | [localhost:8181](http://localhost:8181/api/catalog/v1/config?warehouse=lakehouse) | `8181` | Iceberg catalog `lakehouse` for every engine (health: `:8182/q/health`) | `root` / `POLARIS_ROOT_CLIENT_SECRET` |
