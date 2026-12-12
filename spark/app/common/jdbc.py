@@ -156,8 +156,14 @@ def _overwrite_period_window(
 ) -> None:
     """Atomically replace rows in ``[window[0], window[1])`` of ``target`` in one Iceberg snapshot."""
     if not spark.catalog.tableExists(target):
-        append_rows(bronze_df, target)
+        create_or_replace(bronze_df, target)
         return
+
+    # Spark 4.0 skips MergeIntoTable reference resolution when a target table advertises
+    # ACCEPT_ANY_SCHEMA (set by append_rows for incremental loads), so clear it if present.
+    props = {r[0]: r[1] for r in spark.sql(f"SHOW TBLPROPERTIES {target}").collect()}
+    if props.get("write.spark.accept-any-schema", "").lower() == "true":
+        spark.sql(f"ALTER TABLE {target} UNSET TBLPROPERTIES ('write.spark.accept-any-schema')")
 
     lo, hi = window
     col_sql = column.replace("`", "``")
