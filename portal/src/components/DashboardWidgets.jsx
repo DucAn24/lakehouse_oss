@@ -15,6 +15,8 @@ import {
   Legend,
   Filler,
 } from 'chart.js'
+import { usePortal } from '../context/PortalContext'
+import { ExternalCodeIcon } from './Icons'
 
 ChartJS.register(
   CategoryScale,
@@ -33,29 +35,29 @@ ChartJS.register(
 )
 
 export const CHART_COLORS = [
-  '#00d4ff',
+  '#2563eb',
+  '#4f46e5',
+  '#0d9488',
+  '#059669',
+  '#d97706',
+  '#64748b',
   '#7c3aed',
-  '#10b981',
-  '#f59e0b',
-  '#ec4899',
-  '#6366f1',
-  '#14b8a6',
-  '#ef4444',
-  '#8b5cf6',
-  '#38bdf8',
+  '#e11d48',
+  '#0284c7',
+  '#475569',
 ]
 
 export const CHART_BG_COLORS = [
-  'rgba(0, 212, 255, 0.28)',
-  'rgba(124, 58, 237, 0.28)',
-  'rgba(16, 185, 129, 0.28)',
-  'rgba(245, 158, 11, 0.28)',
-  'rgba(236, 72, 153, 0.28)',
-  'rgba(99, 102, 241, 0.28)',
-  'rgba(20, 184, 166, 0.28)',
-  'rgba(239, 68, 68, 0.28)',
-  'rgba(139, 92, 246, 0.28)',
-  'rgba(56, 189, 248, 0.28)',
+  'rgba(37, 99, 235, 0.82)',
+  'rgba(79, 70, 229, 0.82)',
+  'rgba(13, 148, 136, 0.82)',
+  'rgba(5, 150, 105, 0.82)',
+  'rgba(217, 119, 6, 0.82)',
+  'rgba(100, 116, 139, 0.82)',
+  'rgba(124, 58, 237, 0.82)',
+  'rgba(225, 29, 72, 0.82)',
+  'rgba(2, 132, 199, 0.82)',
+  'rgba(71, 85, 105, 0.82)',
 ]
 
 export function fmtNumber(val, decimals = 0) {
@@ -87,7 +89,13 @@ export function fmtPct(val, decimals = 1) {
   return `${Number(val).toFixed(decimals)}%`
 }
 
-export function baseChartOptions({ horizontal = false, dualAxis = false, showLegend = false, onBarClick } = {}) {
+export function baseChartOptions({ horizontal = false, dualAxis = false, showLegend = false, onBarClick, isDark = false } = {}) {
+  const tickColor = isDark ? '#a1a1aa' : '#64748b'
+  const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9'
+  const legendColor = isDark ? '#d4d4d8' : '#475569'
+  const tooltipBg = isDark ? '#18181b' : '#0f172a'
+  const tooltipBorder = isDark ? '#27272a' : '#1e293b'
+
   const opts = {
     responsive: true,
     maintainAspectRatio: false,
@@ -109,30 +117,36 @@ export function baseChartOptions({ horizontal = false, dualAxis = false, showLeg
       legend: {
         display: showLegend,
         labels: {
-          color: '#94a3b8',
-          font: { family: 'Inter', size: 11 },
-          boxWidth: 12,
+          color: legendColor,
+          font: { family: 'Inter', size: 11, weight: '500' },
+          boxWidth: 10,
+          usePointStyle: true,
+          pointStyle: 'circle',
         },
       },
       tooltip: {
-        backgroundColor: '#1a2236',
-        titleColor: '#f0f4f8',
+        backgroundColor: tooltipBg,
+        titleColor: '#f8fafc',
         bodyColor: '#cbd5e1',
-        borderColor: 'rgba(0, 212, 255, 0.25)',
+        borderColor: tooltipBorder,
         borderWidth: 1,
         cornerRadius: 8,
         padding: 10,
+        titleFont: { family: 'Inter', size: 12, weight: '600' },
+        bodyFont: { family: 'Inter', size: 11 },
       },
     },
     scales: {
       x: {
-        ticks: { color: '#64748b', font: { family: 'Inter', size: 10 }, maxRotation: 40 },
-        grid: { color: 'rgba(148, 163, 184, 0.06)' },
+        border: { display: false },
+        ticks: { color: tickColor, font: { family: 'Inter', size: 11 }, maxRotation: 35 },
+        grid: { color: horizontal ? gridColor : 'transparent' },
       },
       y: {
         position: 'left',
-        ticks: { color: '#64748b', font: { family: 'Inter', size: 10 } },
-        grid: { color: 'rgba(148, 163, 184, 0.06)' },
+        border: { display: false },
+        ticks: { color: tickColor, font: { family: 'Inter', size: 11 } },
+        grid: { color: horizontal ? 'transparent' : gridColor },
       },
     },
   }
@@ -140,7 +154,8 @@ export function baseChartOptions({ horizontal = false, dualAxis = false, showLeg
   if (dualAxis) {
     opts.scales.y1 = {
       position: 'right',
-      ticks: { color: '#a78bfa', font: { family: 'Inter', size: 10 } },
+      border: { display: false },
+      ticks: { color: isDark ? '#818cf8' : '#4f46e5', font: { family: 'Inter', size: 11 } },
       grid: { drawOnChartArea: false },
     }
   }
@@ -148,28 +163,31 @@ export function baseChartOptions({ horizontal = false, dualAxis = false, showLeg
   return opts
 }
 
-export function doughnutOptions() {
+export function doughnutOptions({ isDark = false } = {}) {
   return {
     responsive: true,
     maintainAspectRatio: false,
-    cutout: '64%',
+    cutout: '66%',
     plugins: {
       legend: {
         position: 'right',
         labels: {
-          color: '#94a3b8',
-          font: { family: 'Inter', size: 11 },
-          padding: 12,
-          boxWidth: 12,
+          color: isDark ? '#d4d4d8' : '#475569',
+          font: { family: 'Inter', size: 11, weight: '500' },
+          padding: 14,
+          boxWidth: 10,
+          usePointStyle: true,
+          pointStyle: 'circle',
         },
       },
       tooltip: {
-        backgroundColor: '#1a2236',
-        titleColor: '#f0f4f8',
+        backgroundColor: isDark ? '#18181b' : '#0f172a',
+        titleColor: '#f8fafc',
         bodyColor: '#cbd5e1',
-        borderColor: 'rgba(0, 212, 255, 0.25)',
+        borderColor: isDark ? '#27272a' : '#1e293b',
         borderWidth: 1,
         cornerRadius: 8,
+        padding: 10,
       },
     },
   }
@@ -177,9 +195,12 @@ export function doughnutOptions() {
 
 export function KpiCard({ label, value, sub, badge, badgeTone = 'info', accent = 'cyan' }) {
   return (
-    <div className={`dashboard-kpi glass-card accent-${accent}`}>
+    <div className="dashboard-kpi surface-card">
       <div className="dashboard-kpi-top">
-        <span className="dashboard-kpi-label">{label}</span>
+        <div className="dashboard-kpi-label-wrap">
+          <span className={`kpi-dot ${accent}`} aria-hidden="true" />
+          <span className="dashboard-kpi-label">{label}</span>
+        </div>
         {badge && <span className={`dashboard-kpi-badge tone-${badgeTone}`}>{badge}</span>}
       </div>
       <div className="dashboard-kpi-value">{value}</div>
@@ -190,34 +211,37 @@ export function KpiCard({ label, value, sub, badge, badgeTone = 'info', accent =
 
 export function WidgetCard({ title, subtitle, models = [], sql, span = 1, children }) {
   const navigate = useNavigate()
+  const { isExecutive } = usePortal()
 
   return (
-    <div className={`dashboard-widget glass-card span-${span}`}>
+    <div className={`dashboard-widget surface-card span-${span}`}>
       <div className="dashboard-widget-header">
         <div>
           <h3 className="dashboard-widget-title">{title}</h3>
           {subtitle && <p className="dashboard-widget-subtitle">{subtitle}</p>}
         </div>
         <div className="dashboard-widget-actions">
-          {models.map((m) => (
-            <button
-              key={m}
-              type="button"
-              className="gold-model-tag"
-              title={`Inspect lakehouse.gold.${m} in Data Catalog`}
-              onClick={() => navigate(`/catalog/gold/${m}`)}
-            >
-              {m}
-            </button>
-          ))}
+          {!isExecutive &&
+            models.map((m) => (
+              <button
+                key={m}
+                type="button"
+                className="gold-model-tag"
+                title={`Inspect lakehouse.gold.${m} in Data Catalog`}
+                onClick={() => navigate(`/catalog/gold/${m}`)}
+              >
+                {m}
+              </button>
+            ))}
           {sql && (
             <button
               type="button"
-              className="widget-sql-btn"
-              title="Open Gold SQL query in SQL Editor"
+              className={`widget-sql-btn${isExecutive ? ' executive-subtle' : ''}`}
+              title="Open query in SQL Workbench"
               onClick={() => navigate(`/sql?sql=${encodeURIComponent(sql)}`)}
             >
-              &lt;/&gt; SQL
+              <ExternalCodeIcon />
+              <span>SQL</span>
             </button>
           )}
         </div>
@@ -233,6 +257,7 @@ export function FunnelStages({ stages = [] }) {
   }
 
   const maxSessions = Math.max(...stages.map((s) => Number(s.unique_sessions) || 0), 1)
+  const funnelPalette = ['#2563eb', '#3b82f6', '#4f46e5', '#0d9488', '#059669']
 
   return (
     <div className="funnel-list">
@@ -248,7 +273,7 @@ export function FunnelStages({ stages = [] }) {
             <div className="funnel-row-meta">
               <div className="funnel-stage-name">
                 <span className="funnel-step-num">{idx + 1}</span>
-                <span>{stage.event_type}</span>
+                <span>{String(stage.event_type || '').replace(/_/g, ' ')}</span>
               </div>
               <div className="funnel-stage-stats">
                 <strong>{fmtNumber(sessions)}</strong> sessions
@@ -267,7 +292,7 @@ export function FunnelStages({ stages = [] }) {
                 className="funnel-bar-fill"
                 style={{
                   width: `${widthPct}%`,
-                  background: `linear-gradient(90deg, ${CHART_COLORS[idx % CHART_COLORS.length]}, #7c3aed)`,
+                  background: funnelPalette[idx % funnelPalette.length],
                 }}
               />
               <span className="funnel-bar-pct">{fmtPct(stage.conversion_rate_pct, 1)}</span>
@@ -284,9 +309,9 @@ export function GoldModelStrip({ models = [] }) {
   if (!models.length) return null
 
   return (
-    <div className="gold-models-bar glass-card">
+    <div className="gold-models-bar surface-card">
       <span className="gold-models-title">
-        <span className="badge badge-gold">Gold Star Schema</span>
+        <span className="badge badge-gold">Gold Schema</span>
         <span>Models powering this view:</span>
       </span>
       <div className="gold-models-list">
@@ -298,8 +323,8 @@ export function GoldModelStrip({ models = [] }) {
             onClick={() => navigate(`/catalog/gold/${m}`)}
             title={`Inspect lakehouse.gold.${m}`}
           >
-            {m.startsWith('fact_') ? '📊 ' : '📐 '}
-            {m}
+            <span className="gold-model-kind">{m.startsWith('fact_') ? 'FACT' : 'DIM'}</span>
+            <span>{m}</span>
           </button>
         ))}
       </div>

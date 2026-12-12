@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Bar, Chart, Doughnut } from 'react-chartjs-2'
 import { dashboardAPI } from '../api'
+import { usePortal } from '../context/PortalContext'
+import { ClockIcon, CloseIcon, RefreshIcon } from '../components/Icons'
 import {
   CHART_COLORS,
   CHART_BG_COLORS,
@@ -44,6 +46,7 @@ const EMPTY_FILTERS = {
 }
 
 export default function DashboardPage() {
+  const { isDark, isExecutive } = usePortal()
   const [activeTab, setActiveTab] = useState('overview')
   const [filterMeta, setFilterMeta] = useState(null)
   const [filters, setFilters] = useState(EMPTY_FILTERS)
@@ -60,11 +63,7 @@ export default function DashboardPage() {
       .then((res) => {
         if (!controller.signal.aborted) setFilterMeta(res)
       })
-      .catch((err) => {
-        if (err?.name !== 'AbortError') {
-          // Leave filter dropdowns empty if metadata fails
-        }
-      })
+      .catch(() => {})
     return () => controller.abort()
   }, [])
 
@@ -145,6 +144,8 @@ export default function DashboardPage() {
   const oq = olistData?.queries || {}
   const cq = clickData?.queries || {}
 
+  const doughnutBorder = isDark ? '#13161b' : '#ffffff'
+
   // ---- Chart datasets ----
   const olistTrendChart = useMemo(() => {
     const rows = olistData?.monthly_trend || []
@@ -155,20 +156,19 @@ export default function DashboardPage() {
           type: 'bar',
           label: 'Revenue (BRL)',
           data: rows.map((r) => r.revenue),
-          backgroundColor: 'rgba(0, 212, 255, 0.28)',
-          borderColor: '#00d4ff',
-          borderWidth: 1,
+          backgroundColor: 'rgba(37, 99, 235, 0.82)',
           borderRadius: 4,
+          borderWidth: 0,
           yAxisID: 'y',
         },
         {
           type: 'line',
           label: 'Orders',
           data: rows.map((r) => r.orders),
-          borderColor: '#a78bfa',
-          backgroundColor: 'rgba(167, 139, 250, 0.15)',
+          borderColor: '#4f46e5',
+          backgroundColor: 'rgba(79, 70, 229, 0.08)',
           borderWidth: 2,
-          pointRadius: 3,
+          pointRadius: 2.5,
           tension: 0.35,
           yAxisID: 'y1',
         },
@@ -185,8 +185,7 @@ export default function DashboardPage() {
           label: 'Revenue (BRL)',
           data: rows.map((r) => r.revenue),
           backgroundColor: CHART_BG_COLORS,
-          borderColor: CHART_COLORS,
-          borderWidth: 1,
+          borderWidth: 0,
           borderRadius: 4,
         },
       ],
@@ -201,9 +200,8 @@ export default function DashboardPage() {
         {
           label: 'Revenue (BRL)',
           data: rows.map((r) => r.revenue),
-          backgroundColor: 'rgba(16, 185, 129, 0.28)',
-          borderColor: '#10b981',
-          borderWidth: 1,
+          backgroundColor: 'rgba(13, 148, 136, 0.82)',
+          borderWidth: 0,
           borderRadius: 4,
         },
       ],
@@ -218,9 +216,8 @@ export default function DashboardPage() {
         {
           label: 'Revenue (BRL)',
           data: rows.map((r) => r.revenue),
-          backgroundColor: 'rgba(124, 58, 237, 0.3)',
-          borderColor: '#7c3aed',
-          borderWidth: 1,
+          backgroundColor: 'rgba(79, 70, 229, 0.82)',
+          borderWidth: 0,
           borderRadius: 4,
         },
       ],
@@ -235,12 +232,12 @@ export default function DashboardPage() {
         {
           data: rows.map((r) => r.revenue),
           backgroundColor: CHART_COLORS.slice(0, rows.length),
-          borderColor: '#111827',
+          borderColor: doughnutBorder,
           borderWidth: 2,
         },
       ],
     }
-  }, [olistData])
+  }, [olistData, doughnutBorder])
 
   const olistWeekdayChart = useMemo(() => {
     const rows = olistData?.weekday_pattern || []
@@ -251,10 +248,9 @@ export default function DashboardPage() {
           label: 'Orders',
           data: rows.map((r) => r.orders),
           backgroundColor: rows.map((r) =>
-            r.is_weekend ? 'rgba(245, 158, 11, 0.35)' : 'rgba(0, 212, 255, 0.28)',
+            r.is_weekend ? 'rgba(217, 119, 6, 0.82)' : 'rgba(37, 99, 235, 0.82)',
           ),
-          borderColor: rows.map((r) => (r.is_weekend ? '#f59e0b' : '#00d4ff')),
-          borderWidth: 1,
+          borderWidth: 0,
           borderRadius: 4,
         },
       ],
@@ -264,11 +260,11 @@ export default function DashboardPage() {
   const olistReviewDistChart = useMemo(() => {
     const rows = olistData?.review_distribution || []
     const scorePalette = {
-      1: '#ef4444',
-      2: '#f97316',
-      3: '#f59e0b',
-      4: '#38bdf8',
-      5: '#10b981',
+      1: 'rgba(220, 38, 38, 0.82)',
+      2: 'rgba(234, 88, 12, 0.82)',
+      3: 'rgba(217, 119, 6, 0.82)',
+      4: 'rgba(37, 99, 235, 0.82)',
+      5: 'rgba(5, 150, 105, 0.82)',
     }
     return {
       labels: rows.map((r) => `${r.review_score} ★`),
@@ -276,9 +272,8 @@ export default function DashboardPage() {
         {
           label: 'Reviews',
           data: rows.map((r) => r.review_count),
-          backgroundColor: rows.map((r) => `${scorePalette[r.review_score] || '#00d4ff'}44`),
-          borderColor: rows.map((r) => scorePalette[r.review_score] || '#00d4ff'),
-          borderWidth: 1,
+          backgroundColor: rows.map((r) => scorePalette[r.review_score] || 'rgba(37, 99, 235, 0.82)'),
+          borderWidth: 0,
           borderRadius: 4,
         },
       ],
@@ -294,9 +289,8 @@ export default function DashboardPage() {
           type: 'bar',
           label: 'Revenue (USD)',
           data: rows.map((r) => r.revenue_usd),
-          backgroundColor: 'rgba(16, 185, 129, 0.3)',
-          borderColor: '#10b981',
-          borderWidth: 1,
+          backgroundColor: 'rgba(5, 150, 105, 0.82)',
+          borderWidth: 0,
           borderRadius: 4,
           yAxisID: 'y',
         },
@@ -304,10 +298,10 @@ export default function DashboardPage() {
           type: 'line',
           label: 'Sessions',
           data: rows.map((r) => r.sessions),
-          borderColor: '#00d4ff',
-          backgroundColor: 'rgba(0, 212, 255, 0.15)',
+          borderColor: '#2563eb',
+          backgroundColor: 'rgba(37, 99, 235, 0.08)',
           borderWidth: 2,
-          pointRadius: 3,
+          pointRadius: 2.5,
           tension: 0.35,
           yAxisID: 'y1',
         },
@@ -323,12 +317,12 @@ export default function DashboardPage() {
         {
           data: rows.map((r) => r.revenue_usd),
           backgroundColor: CHART_COLORS.slice(0, rows.length),
-          borderColor: '#111827',
+          borderColor: doughnutBorder,
           borderWidth: 2,
         },
       ],
     }
-  }, [clickData])
+  }, [clickData, doughnutBorder])
 
   const clickTrafficChart = useMemo(() => {
     const rows = clickData?.by_traffic_source || []
@@ -338,9 +332,8 @@ export default function DashboardPage() {
         {
           label: 'Revenue (USD)',
           data: rows.map((r) => r.revenue_usd),
-          backgroundColor: 'rgba(0, 212, 255, 0.3)',
-          borderColor: '#00d4ff',
-          borderWidth: 1,
+          backgroundColor: 'rgba(37, 99, 235, 0.82)',
+          borderWidth: 0,
           borderRadius: 4,
         },
       ],
@@ -356,8 +349,7 @@ export default function DashboardPage() {
           label: 'Revenue (USD)',
           data: rows.map((r) => r.revenue_usd),
           backgroundColor: CHART_BG_COLORS,
-          borderColor: CHART_COLORS,
-          borderWidth: 1,
+          borderWidth: 0,
           borderRadius: 4,
         },
       ],
@@ -372,9 +364,8 @@ export default function DashboardPage() {
         {
           label: 'Revenue (USD)',
           data: rows.map((r) => r.revenue_usd),
-          backgroundColor: 'rgba(124, 58, 237, 0.3)',
-          borderColor: '#7c3aed',
-          borderWidth: 1,
+          backgroundColor: 'rgba(79, 70, 229, 0.82)',
+          borderWidth: 0,
           borderRadius: 4,
         },
       ],
@@ -384,9 +375,9 @@ export default function DashboardPage() {
   const clickSentimentChart = useMemo(() => {
     const rows = clickData?.sentiment_breakdown || []
     const toneColor = (s) => {
-      if (s === 'POSITIVE') return '#10b981'
-      if (s === 'NEGATIVE') return '#ef4444'
-      if (s === 'NEUTRAL') return '#f59e0b'
+      if (s === 'POSITIVE') return '#059669'
+      if (s === 'NEGATIVE') return '#dc2626'
+      if (s === 'NEUTRAL') return '#d97706'
       return '#64748b'
     }
     return {
@@ -395,12 +386,12 @@ export default function DashboardPage() {
         {
           data: rows.map((r) => r.review_count),
           backgroundColor: rows.map((r) => toneColor(r.sentiment)),
-          borderColor: '#111827',
+          borderColor: doughnutBorder,
           borderWidth: 2,
         },
       ],
     }
-  }, [clickData])
+  }, [clickData, doughnutBorder])
 
   const activeModels =
     activeTab === 'olist'
@@ -414,56 +405,63 @@ export default function DashboardPage() {
       {/* Header */}
       <div className="dashboard-topbar">
         <div className="page-header" style={{ marginBottom: 0 }}>
-          <h1>
-            <span className="gradient-text">Gold Layer</span> Analytics
-          </h1>
+          <h1>{isExecutive ? 'Executive Overview' : 'Gold Layer Analytics'}</h1>
           <p>
-            Interactive BI over <code style={{ color: 'var(--accent-cyan)' }}>lakehouse.gold.*</code>{' '}
-            Kimball Star Schema on Apache Iceberg &amp; Trino
+            {isExecutive ? (
+              'Consolidated marketplace GMV, storefront revenue, fulfillment SLA, and conversion performance.'
+            ) : (
+              <>
+                Interactive BI over <code className="page-header-code">lakehouse.gold.*</code> Kimball Star Schema on Apache Iceberg &amp; Trino
+              </>
+            )}
           </p>
         </div>
         <div className="dashboard-topbar-right">
-          {totalExecMs > 0 && !loading && (
+          {!isExecutive && totalExecMs > 0 && !loading && (
             <span className="dashboard-exec-pill" title="Trino Gold query latency">
-              ⚡ {totalExecMs} ms
+              <ClockIcon size={13} />
+              <span className="tabular-nums">{totalExecMs} ms</span>
             </span>
           )}
           <button type="button" className="btn" onClick={() => loadData()} disabled={loading}>
-            {loading ? '⏳ Refreshing…' : '↻ Refresh'}
+            <RefreshIcon size={14} />
+            <span>{loading ? 'Refreshing…' : 'Refresh'}</span>
           </button>
         </div>
       </div>
 
       {/* Domain Switcher Tabs */}
-      <div className="dashboard-tabs">
-        <button
-          type="button"
-          className={`layer-tab${activeTab === 'overview' ? ' active' : ''}`}
-          onClick={() => setActiveTab('overview')}
-        >
-          Executive Overview
-        </button>
-        <button
-          type="button"
-          className={`layer-tab${activeTab === 'olist' ? ' active' : ''}`}
-          onClick={() => setActiveTab('olist')}
-        >
-          Olist Marketplace (BRL)
-        </button>
-        <button
-          type="button"
-          className={`layer-tab${activeTab === 'clickstream' ? ' active' : ''}`}
-          onClick={() => setActiveTab('clickstream')}
-        >
-          Clickstream &amp; Funnel (USD)
-        </button>
+      <div className="dashboard-tabs-row">
+        <div className="segmented-tabs">
+          <button
+            type="button"
+            className={`layer-tab${activeTab === 'overview' ? ' active' : ''}`}
+            onClick={() => setActiveTab('overview')}
+          >
+            Executive Overview
+          </button>
+          <button
+            type="button"
+            className={`layer-tab${activeTab === 'olist' ? ' active' : ''}`}
+            onClick={() => setActiveTab('olist')}
+          >
+            Olist Marketplace (BRL)
+          </button>
+          <button
+            type="button"
+            className={`layer-tab${activeTab === 'clickstream' ? ' active' : ''}`}
+            onClick={() => setActiveTab('clickstream')}
+          >
+            Clickstream &amp; Funnel (USD)
+          </button>
+        </div>
       </div>
 
-      {/* Gold Star Schema Model Strip */}
-      <GoldModelStrip models={activeModels} />
+      {/* Gold Star Schema Model Strip (Analyst view only) */}
+      {!isExecutive && <GoldModelStrip models={activeModels} />}
 
       {/* Interactive Cross-Filter Bar */}
-      <div className="dashboard-filter-bar glass-card">
+      <div className="dashboard-filter-bar surface-card">
         <div className="filter-group">
           <label htmlFor="dash-date-from">From Date</label>
           <input
@@ -593,7 +591,8 @@ export default function DashboardPage() {
 
         {activeFilterEntries.length > 0 && (
           <button type="button" className="btn filter-reset-btn" onClick={resetFilters}>
-            ✕ Clear ({activeFilterEntries.length})
+            <CloseIcon size={13} />
+            <span>Clear ({activeFilterEntries.length})</span>
           </button>
         )}
       </div>
@@ -608,7 +607,7 @@ export default function DashboardPage() {
               className="active-filter-chip"
               onClick={() => setFieldValue(k, '')}
             >
-              <span>{k.replace('_', ' ')}:</span> <strong>{v}</strong> <span>×</span>
+              <span>{k.replace('_', ' ')}:</span> <strong>{v}</strong> <CloseIcon size={12} />
             </button>
           ))}
         </div>
@@ -617,13 +616,13 @@ export default function DashboardPage() {
       {/* Error banner */}
       {error && (
         <div
-          className="detail-card glass-card"
-          style={{ marginBottom: 20, borderLeft: '3px solid var(--accent-red)' }}
+          className="detail-card surface-card"
+          style={{ borderLeft: '3px solid var(--accent-red)' }}
         >
           <h3 style={{ color: 'var(--accent-red)', marginBottom: 6 }}>
             Gold Layer Query Unavailable
           </h3>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem' }}>{error}</p>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem' }}>{error}</p>
         </div>
       )}
 
@@ -634,7 +633,7 @@ export default function DashboardPage() {
       ) ? (
         <div className="loading-container">
           <div className="spinner" />
-          <span>Querying lakehouse.gold.* star schema on Trino…</span>
+          <span>Loading analytics…</span>
         </div>
       ) : (
         <>
@@ -657,14 +656,14 @@ export default function DashboardPage() {
                 />
                 <KpiCard
                   label="Olist Review & SLA"
-                  value={`${fmtNumber(ok.avg_review_score, 2)} ★`}
+                  value={`${fmtNumber(ok.avg_review_score, 2)} / 5`}
                   sub={`${fmtNumber(ok.avg_delivery_days, 1)}d avg delivery · ${fmtPct(ok.late_delivery_pct)} late`}
                   badge={`${fmtPct(ok.positive_review_pct, 0)} positive`}
                   badgeTone="good"
                   accent="amber"
                 />
                 <KpiCard
-                  label="Clickstream Storefront Revenue"
+                  label="Storefront Revenue"
                   value={fmtCurrency(ck.total_revenue_usd, 'USD', true)}
                   sub={`${fmtNumber(ck.total_orders)} orders · AOV ${fmtCurrency(ck.avg_order_value_usd, 'USD')}`}
                   badge="USD"
@@ -680,7 +679,7 @@ export default function DashboardPage() {
                 />
                 <KpiCard
                   label="Storefront Rating & Sentiment"
-                  value={`${fmtNumber(ck.avg_rating, 2)} ★`}
+                  value={`${fmtNumber(ck.avg_rating, 2)} / 5`}
                   sub={`${fmtNumber(ck.total_reviews)} product reviews · ${fmtPct(ck.avg_discount_pct)} avg disc`}
                   badge={`${fmtPct(ck.positive_sentiment_pct, 0)} positive`}
                   badgeTone="good"
@@ -691,7 +690,7 @@ export default function DashboardPage() {
               <div className="dashboard-grid">
                 <WidgetCard
                   title="Olist Monthly Revenue & Order Trend"
-                  subtitle="GMV (BRL) vs distinct orders across dim_date.year_month"
+                  subtitle={isExecutive ? 'Monthly GMV (BRL) vs completed order volume' : 'GMV (BRL) vs distinct orders across dim_date.year_month'}
                   models={['fact_orders', 'dim_date']}
                   sql={oq.monthly_trend}
                 >
@@ -699,14 +698,14 @@ export default function DashboardPage() {
                     <Chart
                       type="bar"
                       data={olistTrendChart}
-                      options={baseChartOptions({ dualAxis: true, showLegend: true })}
+                      options={baseChartOptions({ dualAxis: true, showLegend: true, isDark })}
                     />
                   </div>
                 </WidgetCard>
 
                 <WidgetCard
                   title="Clickstream Conversion Funnel"
-                  subtitle="Session progression across fact_clickstream_events stages"
+                  subtitle={isExecutive ? 'Customer journey progression from session to purchase' : 'Session progression across fact_clickstream_events stages'}
                   models={['fact_clickstream_events', 'fact_sessions']}
                   sql={cq.funnel}
                 >
@@ -714,8 +713,8 @@ export default function DashboardPage() {
                 </WidgetCard>
 
                 <WidgetCard
-                  title="Top Olist Product Categories (Click bar to filter)"
-                  subtitle="Top 10 categories by item + freight GMV"
+                  title="Top Olist Product Categories"
+                  subtitle="Click any bar to cross-filter by category"
                   models={['fact_orders', 'dim_product']}
                   sql={oq.top_categories}
                 >
@@ -724,6 +723,7 @@ export default function DashboardPage() {
                       data={olistCategoryChart}
                       options={baseChartOptions({
                         horizontal: true,
+                        isDark,
                         onBarClick: (val) => updateFilter('category', val),
                       })}
                     />
@@ -731,8 +731,8 @@ export default function DashboardPage() {
                 </WidgetCard>
 
                 <WidgetCard
-                  title="Clickstream Revenue by Country (Click bar to filter)"
-                  subtitle="Top 10 countries by storefront USD revenue"
+                  title="Clickstream Revenue by Country"
+                  subtitle="Click any bar to cross-filter by country"
                   models={['fact_click_orders', 'dim_click_customer']}
                   sql={cq.by_country}
                 >
@@ -741,6 +741,7 @@ export default function DashboardPage() {
                       data={clickCountryChart}
                       options={baseChartOptions({
                         horizontal: true,
+                        isDark,
                         onBarClick: (val) => updateFilter('country', val),
                       })}
                     />
@@ -808,14 +809,14 @@ export default function DashboardPage() {
                     <Chart
                       type="bar"
                       data={olistTrendChart}
-                      options={baseChartOptions({ dualAxis: true, showLegend: true })}
+                      options={baseChartOptions({ dualAxis: true, showLegend: true, isDark })}
                     />
                   </div>
                 </WidgetCard>
 
                 <WidgetCard
-                  title="Top 10 Product Categories (Click bar to filter)"
-                  subtitle="English category revenue from dim_product"
+                  title="Top 10 Product Categories"
+                  subtitle="Click bar to cross-filter by category"
                   models={['fact_orders', 'dim_product']}
                   sql={oq.top_categories}
                 >
@@ -824,6 +825,7 @@ export default function DashboardPage() {
                       data={olistCategoryChart}
                       options={baseChartOptions({
                         horizontal: true,
+                        isDark,
                         onBarClick: (val) => updateFilter('category', val),
                       })}
                     />
@@ -831,8 +833,8 @@ export default function DashboardPage() {
                 </WidgetCard>
 
                 <WidgetCard
-                  title="Revenue by Brazilian Region (Click bar to filter)"
-                  subtitle="Regional GMV across dim_customer.customer_region"
+                  title="Revenue by Brazilian Region"
+                  subtitle="Click bar to cross-filter by region"
                   models={['fact_orders', 'dim_customer']}
                   sql={oq.by_region}
                 >
@@ -840,6 +842,7 @@ export default function DashboardPage() {
                     <Bar
                       data={olistRegionChart}
                       options={baseChartOptions({
+                        isDark,
                         onBarClick: (val) => updateFilter('region', val),
                       })}
                     />
@@ -848,12 +851,12 @@ export default function DashboardPage() {
 
                 <WidgetCard
                   title="Top 10 States by Revenue"
-                  subtitle="Customer state breakdown (dim_customer.customer_state)"
+                  subtitle="Customer state breakdown"
                   models={['fact_orders', 'dim_customer']}
                   sql={oq.by_state}
                 >
                   <div className="chart-box">
-                    <Bar data={olistStateChart} options={baseChartOptions({ horizontal: true })} />
+                    <Bar data={olistStateChart} options={baseChartOptions({ horizontal: true, isDark })} />
                   </div>
                 </WidgetCard>
 
@@ -864,35 +867,35 @@ export default function DashboardPage() {
                   sql={oq.payment_mix}
                 >
                   <div className="chart-box">
-                    <Doughnut data={olistPaymentChart} options={doughnutOptions()} />
+                    <Doughnut data={olistPaymentChart} options={doughnutOptions({ isDark })} />
                   </div>
                 </WidgetCard>
 
                 <WidgetCard
                   title="Orders by Day of Week"
-                  subtitle="Weekday (cyan) vs Weekend (amber) demand from dim_date"
+                  subtitle="Weekday (blue) vs weekend (amber) demand"
                   models={['fact_orders', 'dim_date']}
                   sql={oq.weekday_pattern}
                 >
                   <div className="chart-box">
-                    <Bar data={olistWeekdayChart} options={baseChartOptions()} />
+                    <Bar data={olistWeekdayChart} options={baseChartOptions({ isDark })} />
                   </div>
                 </WidgetCard>
 
                 <WidgetCard
-                  title="Review Score Distribution (1★ – 5★)"
-                  subtitle="Order review ratings from fact_reviews"
+                  title="Review Score Distribution (1–5)"
+                  subtitle="Order review ratings across verified deliveries"
                   models={['fact_reviews', 'dim_customer']}
                   sql={oq.review_distribution}
                 >
                   <div className="chart-box">
-                    <Bar data={olistReviewDistChart} options={baseChartOptions()} />
+                    <Bar data={olistReviewDistChart} options={baseChartOptions({ isDark })} />
                   </div>
                 </WidgetCard>
 
                 <WidgetCard
                   title="Top 10 Marketplace Sellers"
-                  subtitle="Seller performance & fulfillment SLA across dim_seller"
+                  subtitle="Seller performance & fulfillment SLA"
                   models={['fact_orders', 'dim_seller']}
                   sql={oq.top_sellers}
                 >
@@ -911,13 +914,15 @@ export default function DashboardPage() {
                       <tbody>
                         {(olistData?.top_sellers || []).map((s) => (
                           <tr key={s.seller_id}>
-                            <td title={s.seller_id}>{String(s.seller_id).slice(0, 10)}…</td>
+                            <td title={s.seller_id} style={{ fontFamily: 'var(--font-mono)' }}>
+                              {String(s.seller_id).slice(0, 10)}…
+                            </td>
                             <td>
                               {s.seller_city}, {s.seller_state}
                             </td>
                             <td>{s.seller_region}</td>
                             <td>{fmtNumber(s.orders)}</td>
-                            <td style={{ color: 'var(--accent-cyan)' }}>
+                            <td style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
                               {fmtCurrency(s.revenue, 'BRL')}
                             </td>
                             <td>{fmtNumber(s.avg_delivery_days, 1)}d</td>
@@ -930,7 +935,7 @@ export default function DashboardPage() {
 
                 <WidgetCard
                   title="Product Size & Weight Band Matrix"
-                  subtitle="Dimensional bands from dim_product with average freight cost"
+                  subtitle="Dimensional bands with average freight cost"
                   models={['fact_orders', 'dim_product']}
                   sql={oq.product_bands}
                 >
@@ -952,7 +957,7 @@ export default function DashboardPage() {
                             <td>{b.weight_category}</td>
                             <td>{fmtNumber(b.items_sold)}</td>
                             <td>{fmtCurrency(b.avg_freight, 'BRL')}</td>
-                            <td style={{ color: 'var(--accent-cyan)' }}>
+                            <td style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
                               {fmtCurrency(b.revenue, 'BRL')}
                             </td>
                           </tr>
@@ -964,7 +969,7 @@ export default function DashboardPage() {
 
                 <WidgetCard
                   title="Category Review Sentiment Leaderboard"
-                  subtitle="Distinct order reviews joined to dim_product categories"
+                  subtitle="Customer satisfaction scores by product category"
                   models={['fact_reviews', 'fact_orders', 'dim_product']}
                   sql={oq.category_reviews}
                   span={2}
@@ -982,9 +987,9 @@ export default function DashboardPage() {
                       <tbody>
                         {(olistData?.category_reviews || []).map((c) => (
                           <tr key={c.category}>
-                            <td>{c.category}</td>
+                            <td style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{c.category}</td>
                             <td>{fmtNumber(c.total_reviews)}</td>
-                            <td>{fmtNumber(c.avg_score, 2)} ★</td>
+                            <td>{fmtNumber(c.avg_score, 2)} / 5</td>
                             <td>
                               <span
                                 className={`dq-badge ${Number(c.positive_rate_pct) >= 75 ? 'good' : 'warn'}`}
@@ -1047,7 +1052,7 @@ export default function DashboardPage() {
               <div className="dashboard-grid">
                 <WidgetCard
                   title="Session-to-Purchase Conversion Funnel"
-                  subtitle="Event funnel progression across fact_clickstream_events"
+                  subtitle="Event funnel progression across storefront sessions"
                   models={['fact_clickstream_events', 'fact_sessions']}
                   sql={cq.funnel}
                 >
@@ -1056,7 +1061,7 @@ export default function DashboardPage() {
 
                 <WidgetCard
                   title="Monthly Storefront Revenue & Sessions"
-                  subtitle="Revenue (USD) vs session traffic over dim_date.year_month"
+                  subtitle="Revenue (USD) vs session traffic over time"
                   models={['fact_click_orders', 'fact_sessions', 'dim_date']}
                   sql={cq.revenue_trend}
                 >
@@ -1064,14 +1069,14 @@ export default function DashboardPage() {
                     <Chart
                       type="bar"
                       data={clickTrendChart}
-                      options={baseChartOptions({ dualAxis: true, showLegend: true })}
+                      options={baseChartOptions({ dualAxis: true, showLegend: true, isDark })}
                     />
                   </div>
                 </WidgetCard>
 
                 <WidgetCard
-                  title="Traffic Source Attribution (Click bar to filter)"
-                  subtitle="Revenue by acquisition channel from dim_traffic_source"
+                  title="Traffic Source Attribution"
+                  subtitle="Click bar to filter by acquisition channel"
                   models={['fact_click_orders', 'fact_sessions', 'dim_traffic_source']}
                   sql={cq.by_traffic_source}
                 >
@@ -1080,6 +1085,7 @@ export default function DashboardPage() {
                       data={clickTrafficChart}
                       options={baseChartOptions({
                         horizontal: true,
+                        isDark,
                         onBarClick: (val) => updateFilter('traffic_source', val),
                       })}
                     />
@@ -1088,18 +1094,18 @@ export default function DashboardPage() {
 
                 <WidgetCard
                   title="Revenue Share by Device"
-                  subtitle="Cross-device storefront revenue from dim_device"
+                  subtitle="Cross-device storefront revenue distribution"
                   models={['fact_click_orders', 'fact_sessions', 'dim_device']}
                   sql={cq.by_device}
                 >
                   <div className="chart-box">
-                    <Doughnut data={clickDeviceChart} options={doughnutOptions()} />
+                    <Doughnut data={clickDeviceChart} options={doughnutOptions({ isDark })} />
                   </div>
                 </WidgetCard>
 
                 <WidgetCard
-                  title="Top Countries by Revenue (Click bar to filter)"
-                  subtitle="Customer geography from dim_click_customer"
+                  title="Top Countries by Revenue"
+                  subtitle="Click bar to filter by customer geography"
                   models={['fact_click_orders', 'dim_click_customer']}
                   sql={cq.by_country}
                 >
@@ -1108,6 +1114,7 @@ export default function DashboardPage() {
                       data={clickCountryChart}
                       options={baseChartOptions({
                         horizontal: true,
+                        isDark,
                         onBarClick: (val) => updateFilter('country', val),
                       })}
                     />
@@ -1116,29 +1123,29 @@ export default function DashboardPage() {
 
                 <WidgetCard
                   title="Revenue by Customer Age Segment"
-                  subtitle="Demographic cohorts from dim_click_customer.age"
+                  subtitle="Demographic cohorts by age group"
                   models={['fact_click_orders', 'dim_click_customer']}
                   sql={cq.customer_segments}
                 >
                   <div className="chart-box">
-                    <Bar data={clickAgeChart} options={baseChartOptions()} />
+                    <Bar data={clickAgeChart} options={baseChartOptions({ isDark })} />
                   </div>
                 </WidgetCard>
 
                 <WidgetCard
                   title="Review Sentiment Breakdown"
-                  subtitle="NLP sentiment classification in fact_click_reviews"
+                  subtitle="NLP sentiment classification of product reviews"
                   models={['fact_click_reviews', 'dim_date']}
                   sql={cq.sentiment_breakdown}
                 >
                   <div className="chart-box">
-                    <Doughnut data={clickSentimentChart} options={doughnutOptions()} />
+                    <Doughnut data={clickSentimentChart} options={doughnutOptions({ isDark })} />
                   </div>
                 </WidgetCard>
 
                 <WidgetCard
                   title="Channel & Device Conversion Matrix"
-                  subtitle="Sessions, orders, AOV, and conversion rates"
+                  subtitle="Sessions, orders, and conversion rates by source"
                   models={['fact_sessions', 'fact_click_orders', 'dim_traffic_source']}
                   sql={cq.by_traffic_source}
                 >
@@ -1160,7 +1167,9 @@ export default function DashboardPage() {
                             style={{ cursor: 'pointer' }}
                             onClick={() => updateFilter('traffic_source', row.traffic_source)}
                           >
-                            <td>{row.traffic_source}</td>
+                            <td style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                              {row.traffic_source}
+                            </td>
                             <td>{fmtNumber(row.sessions)}</td>
                             <td>{fmtNumber(row.orders)}</td>
                             <td>
@@ -1168,7 +1177,7 @@ export default function DashboardPage() {
                                 {fmtPct(row.conversion_pct, 2)}
                               </span>
                             </td>
-                            <td style={{ color: 'var(--accent-green)' }}>
+                            <td style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
                               {fmtCurrency(row.revenue_usd, 'USD')}
                             </td>
                           </tr>
@@ -1208,7 +1217,7 @@ export default function DashboardPage() {
                             </td>
                             <td>{p.product_category}</td>
                             <td>{fmtCurrency(p.price_usd, 'USD')}</td>
-                            <td style={{ color: 'var(--accent-green)' }}>
+                            <td style={{ color: 'var(--accent-green)', fontWeight: 600 }}>
                               {fmtCurrency(p.margin_usd, 'USD')}
                             </td>
                             <td>{fmtPct(p.margin_pct, 1)}</td>
@@ -1217,7 +1226,7 @@ export default function DashboardPage() {
                             <td>{fmtNumber(p.units_purchased)}</td>
                             <td>
                               {p.review_count > 0
-                                ? `${fmtNumber(p.avg_rating, 2)} ★ (${p.review_count})`
+                                ? `${fmtNumber(p.avg_rating, 2)} / 5 (${p.review_count})`
                                 : '—'}
                             </td>
                           </tr>

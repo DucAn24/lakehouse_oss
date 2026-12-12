@@ -4,10 +4,10 @@ import { catalogAPI } from '../api'
 import LineageGraph from '../components/LineageGraph'
 
 const LAYER_COLORS = {
-  source: { bg: '#7c3aed', label: 'Source (Postgres)' },
-  bronze: { bg: '#cd7f32', label: 'Bronze' },
-  silver: { bg: '#94a3b8', label: 'Silver' },
-  gold:   { bg: '#f59e0b', label: 'Gold' },
+  source: { bg: 'var(--accent-indigo)', label: 'Source (Postgres)' },
+  bronze: { bg: 'var(--accent-bronze)', label: 'Bronze' },
+  silver: { bg: 'var(--text-muted)', label: 'Silver' },
+  gold:   { bg: 'var(--accent-amber)', label: 'Gold' },
 }
 
 export default function LineagePage() {
@@ -25,13 +25,12 @@ export default function LineagePage() {
       : catalogAPI.lineage({ signal: controller.signal })
 
     fetcher
-      .then(data => {
+      .then((data) => {
         if (controller.signal.aborted) return
-        // Mark focused/upstream/downstream nodes without mutating response in place
         const nextGraph = focusTable && data?.focus
           ? {
               ...data,
-              nodes: (data.nodes || []).map(n => ({
+              nodes: (data.nodes || []).map((n) => ({
                 ...n,
                 highlight: data.focus?.includes(n.id),
               })),
@@ -39,7 +38,7 @@ export default function LineagePage() {
           : data
         setGraph(nextGraph)
       })
-      .catch(err => {
+      .catch((err) => {
         if (err?.name !== 'AbortError') console.error(err)
       })
       .finally(() => {
@@ -56,14 +55,26 @@ export default function LineagePage() {
   }
 
   return (
-    <div>
+    <div className="animate-fade-in">
       <div className="page-header">
-        <h1><span className="gradient-text">Data Lineage</span></h1>
+        <h1>Data Lineage</h1>
         <p>
-          {focusTable
-            ? <>Lineage for <strong>{focusTable}</strong> — <a href="/lineage" style={{ cursor: 'pointer' }} onClick={e => { e.preventDefault(); navigate('/lineage') }}>View all</a></>
-            : 'Visualize how data flows from sources through bronze, silver, and gold layers'
-          }
+          {focusTable ? (
+            <>
+              Lineage for <strong>{focusTable}</strong> —{' '}
+              <a
+                href="/lineage"
+                onClick={(e) => {
+                  e.preventDefault()
+                  navigate('/lineage')
+                }}
+              >
+                View full graph
+              </a>
+            </>
+          ) : (
+            'End-to-end dependency graph from operational sources through Bronze, Silver, and Gold models.'
+          )}
         </p>
       </div>
 

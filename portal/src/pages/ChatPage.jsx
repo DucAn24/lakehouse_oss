@@ -2,14 +2,25 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { chatAPI } from '../api'
+import { usePortal } from '../context/PortalContext'
 import QueryResultBlock from '../components/QueryResultBlock'
+import { ArrowRightIcon, PlusIcon, SendIcon, SparklesIcon, UserIcon } from '../components/Icons'
 
-const DEFAULT_SUGGESTIONS = [
+const EXECUTIVE_SUGGESTIONS = [
+  'Summarize total marketplace GMV and storefront revenue',
+  'Which product categories drive the highest revenue?',
+  'Show the session-to-purchase conversion funnel',
+  'How do customer review scores and late deliveries compare?',
+  'Compare storefront revenue across device types',
+  'Top acquisition channels by revenue and conversion rate',
+]
+
+const ANALYST_SUGGESTIONS = [
   "What's the total revenue?",
-  "Show me the top 5 product categories by sales",
-  "How many customers do we have?",
-  "Show conversion funnel analysis",
-  "Revenue breakdown by device type",
+  'Show me the top 5 product categories by sales',
+  'How many customers do we have?',
+  'Show conversion funnel analysis',
+  'Revenue breakdown by device type',
   "What's the average review score?",
 ]
 
@@ -56,10 +67,11 @@ function parseMarkdown(text) {
 const newConversationId = () => `portal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
 export default function ChatPage() {
+  const { isExecutive } = usePortal()
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
-  const [suggestions, setSuggestions] = useState(DEFAULT_SUGGESTIONS)
+  const [apiSuggestions, setApiSuggestions] = useState(null)
   const [conversationId, setConversationId] = useState(newConversationId)
   const messagesEndRef = useRef(null)
   const textareaRef = useRef(null)
@@ -68,9 +80,9 @@ export default function ChatPage() {
   useEffect(() => {
     const controller = new AbortController()
     chatAPI.suggestions({ signal: controller.signal })
-      .then(res => {
+      .then((res) => {
         if (!controller.signal.aborted && res?.suggestions?.length) {
-          setSuggestions(res.suggestions)
+          setApiSuggestions(res.suggestions)
         }
       })
       .catch(() => {})
@@ -88,7 +100,6 @@ export default function ChatPage() {
     scrollToBottom()
   }, [messages, loading, scrollToBottom])
 
-  // Auto-resize textarea
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto'
@@ -104,23 +115,29 @@ export default function ChatPage() {
     abortRef.current = controller
 
     setInput('')
-    setMessages(prev => [...prev, { role: 'user', content: msg }])
+    setMessages((prev) => [...prev, { role: 'user', content: msg }])
     setLoading(true)
 
     try {
       const res = await chatAPI.send(msg, conversationId, { signal: controller.signal })
       if (controller.signal.aborted) return
-      setMessages(prev => [...prev, {
-        role: 'assistant',
-        content: res.response,
-        queries: res.queries || [],
-      }])
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: res.response,
+          queries: res.queries || [],
+        },
+      ])
     } catch (err) {
       if (err?.name === 'AbortError' || controller.signal.aborted) return
-      setMessages(prev => [...prev, {
-        role: 'assistant',
-        content: "Sorry, I'm having trouble connecting right now. Please try again in a moment. 😔",
-      }])
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: 'Unable to reach the analytics service right now. Please try again in a moment.',
+        },
+      ])
     } finally {
       if (abortRef.current === controller) {
         setLoading(false)
@@ -146,18 +163,22 @@ export default function ChatPage() {
   }
 
   const isEmpty = messages.length === 0
+  const activeSuggestions = isExecutive
+    ? EXECUTIVE_SUGGESTIONS
+    : apiSuggestions || ANALYST_SUGGESTIONS
 
   return (
     <div className="chat-container">
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+      <div className="chat-topbar">
         <div className="page-header" style={{ marginBottom: 0 }}>
-          <h1><span className="gradient-text">LakeBot</span></h1>
-          <p>AI-powered analytics assistant for your lakehouse</p>
+          <h1>AI Analyst</h1>
+          <p>Ask natural-language questions across marketplace, customer, and clickstream metrics.</p>
         </div>
         {messages.length > 0 && (
-          <button className="btn" onClick={resetChat}>
-            ✦ New Chat
+          <button type="button" className="btn" onClick={resetChat}>
+            <PlusIcon size={14} />
+            <span>New thread</span>
           </button>
         )}
       </div>
@@ -166,21 +187,25 @@ export default function ChatPage() {
       <div className="chat-messages">
         {isEmpty && (
           <div className="chat-welcome">
-            <div style={{ fontSize: '2.5rem' }}>🤖</div>
-            <h2>Hello! I'm <span className="gradient-text">LakeBot</span></h2>
+            <div className="chat-welcome-badge">
+              <SparklesIcon size={20} />
+            </div>
+            <h2>What would you like to analyze?</h2>
             <p>
-              I can help you explore your data lakehouse — ask me about revenue,
-              customers, products, clickstream analytics, and more. I'll write
-              the SQL and visualize the results for you.
+              {isExecutive
+                ? 'Ask strategic questions about revenue, margins, customer satisfaction, or funnel performance and receive instant charts and executive summaries.'
+                : 'Explore your Iceberg lakehouse with natural language. LakeBot generates validated Trino SQL, executes it against Gold models, and charts the results.'}
             </p>
-            <div className="chat-suggestions">
-              {suggestions.map((s, i) => (
+            <div className="chat-suggestions-grid">
+              {activeSuggestions.map((s, i) => (
                 <button
                   key={i}
-                  className="suggestion-chip"
+                  type="button"
+                  className="prompt-card"
                   onClick={() => sendMessage(s)}
                 >
-                  {s}
+                  <span>{s}</span>
+                  <ArrowRightIcon size={14} />
                 </button>
               ))}
             </div>
@@ -190,7 +215,7 @@ export default function ChatPage() {
         {messages.map((msg, i) => (
           <div key={i} className={`chat-msg ${msg.role}`}>
             <div className="chat-msg-avatar">
-              {msg.role === 'user' ? '👤' : '🤖'}
+              {msg.role === 'user' ? <UserIcon size={15} /> : <SparklesIcon size={15} />}
             </div>
             <div className="chat-msg-body">
               <div dangerouslySetInnerHTML={{ __html: parseMarkdown(msg.content || '') }} />
@@ -203,7 +228,9 @@ export default function ChatPage() {
 
         {loading && (
           <div className="chat-msg assistant">
-            <div className="chat-msg-avatar">🤖</div>
+            <div className="chat-msg-avatar">
+              <SparklesIcon size={15} />
+            </div>
             <div className="chat-msg-body">
               <div className="typing-indicator">
                 <span /><span /><span />
@@ -221,22 +248,21 @@ export default function ChatPage() {
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={e => setInput(e.target.value)}
+            onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask about your data…"
+            placeholder="Ask a question about revenue, orders, customers, or funnel conversion…"
             rows={1}
             disabled={loading}
           />
           <button
+            type="button"
             className="chat-send-btn"
             onClick={() => sendMessage()}
             disabled={!input.trim() || loading}
             title="Send message"
+            aria-label="Send message"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="22" y1="2" x2="11" y2="13" />
-              <polygon points="22 2 15 22 11 13 2 9 22 2" />
-            </svg>
+            <SendIcon size={15} />
           </button>
         </div>
       </div>

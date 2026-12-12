@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { catalogAPI } from '../api'
 import TableCard from '../components/TableCard'
+import { SearchIcon } from '../components/Icons'
 
 const LAYERS = ['all', 'bronze', 'silver', 'gold']
 
@@ -20,7 +21,7 @@ export default function CatalogPage() {
     ]).then(([tablesRes, statsRes]) => {
       setTables(tablesRes.tables || [])
       setStats(statsRes)
-    }).catch(err => {
+    }).catch((err) => {
       console.error('Failed to load catalog:', err)
     }).finally(() => setLoading(false))
   }, [])
@@ -37,7 +38,7 @@ export default function CatalogPage() {
     setSearching(true)
     const timer = setTimeout(() => {
       catalogAPI.search(q)
-        .then(res => {
+        .then((res) => {
           if (!cancelled) setSearchResults(res.results || [])
         })
         .catch(() => {
@@ -57,71 +58,73 @@ export default function CatalogPage() {
     const q = search.trim().toLowerCase()
     let result = q && searchResults !== null ? searchResults : tables
     if (q && searchResults === null) {
-      result = result.filter(t =>
+      result = result.filter((t) =>
         t.name.toLowerCase().includes(q) ||
         (t.description || '').toLowerCase().includes(q)
       )
     }
     if (layer !== 'all') {
-      result = result.filter(t => t.layer === layer)
+      result = result.filter((t) => t.layer === layer)
     }
     return result
   }, [tables, searchResults, layer, search])
 
   return (
-    <div>
+    <div className="animate-fade-in">
       <div className="page-header">
-        <h1><span className="gradient-text">Data Catalog</span></h1>
-        <p>Browse and discover tables across all layers of the lakehouse</p>
+        <h1>Data Catalog</h1>
+        <p>Browse governed tables, schemas, and quality scores across all lakehouse layers.</p>
       </div>
 
       {/* Stats */}
       {stats && (
         <div className="stats-bar">
-          <div className="stat-card glass-card animate-fade-in">
+          <div className="stat-card surface-card">
             <div className="stat-card-label">Total Tables</div>
             <div className="stat-card-value">{stats.total_tables}</div>
+            <div className="stat-card-sub">Registered Iceberg assets</div>
           </div>
           {stats.layers && Object.entries(stats.layers).map(([l, count]) => (
-            <div className="stat-card glass-card animate-fade-in" key={l}>
+            <div className="stat-card surface-card" key={l}>
               <div className="stat-card-label">{l}</div>
               <div className="stat-card-value">{count}</div>
               <div className="stat-card-sub">tables</div>
             </div>
           ))}
           {stats.total_gold_rows > 0 && (
-            <div className="stat-card glass-card animate-fade-in">
+            <div className="stat-card surface-card">
               <div className="stat-card-label">Gold Rows</div>
               <div className="stat-card-value">{Number(stats.total_gold_rows).toLocaleString()}</div>
+              <div className="stat-card-sub">analytics records</div>
             </div>
           )}
         </div>
       )}
 
-      {/* Search */}
-      <div className="search-bar">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-        </svg>
-        <input
-          type="text"
-          placeholder="Search tables, columns, descriptions…"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-        />
-      </div>
+      {/* Search + Layer filter toolbar */}
+      <div className="catalog-toolbar">
+        <div className="search-bar">
+          <SearchIcon size={15} />
+          <input
+            type="text"
+            placeholder="Search tables, columns, descriptions…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
 
-      {/* Layer filter */}
-      <div className="layer-tabs">
-        {LAYERS.map(l => (
-          <button
-            key={l}
-            className={`layer-tab${layer === l ? ' active' : ''}`}
-            onClick={() => setLayer(l)}
-          >
-            {l} {l !== 'all' && stats?.layers?.[l] != null ? `(${stats.layers[l]})` : ''}
-          </button>
-        ))}
+        <div className="layer-tabs">
+          {LAYERS.map((l) => (
+            <button
+              key={l}
+              type="button"
+              className={`layer-tab${layer === l ? ' active' : ''}`}
+              onClick={() => setLayer(l)}
+            >
+              {l} {l !== 'all' && stats?.layers?.[l] != null ? `(${stats.layers[l]})` : ''}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Table grid */}
@@ -136,8 +139,8 @@ export default function CatalogPage() {
           <p>{search ? 'Try a different search term' : 'No tables registered in this layer'}</p>
         </div>
       ) : (
-        <div className="table-grid stagger">
-          {filtered.map(t => (
+        <div className="table-grid">
+          {filtered.map((t) => (
             <TableCard key={`${t.layer}/${t.name}`} table={t} />
           ))}
         </div>
