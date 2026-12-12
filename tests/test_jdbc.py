@@ -538,3 +538,35 @@ def test_jdbc_period_load_rewrites_mixed_window_file_atomically(spark, tmp_table
     assert len(snapshot_ids(spark, tmp_table)) == 2
     got = {(r.id, r.val) for r in spark.table(tmp_table).select("after.*").collect()}
     assert got == {(1, "d1_new"), (2, "d2_keep")}
+
+
+def test_jdbc_period_backfill_works_on_incremental_created_table(spark, tmp_table):
+    """A table initially created via incremental append_rows (accept-any-schema) can run period MERGE."""
+    spec = _spec(
+        "jdbc_inc_then_period",
+        LoadSpec(mode="incremental", column="event_ts", initial_value="2026-01-01 00:00:00"),
+    )
+
+    def make_reader(rows):
+        return lambda s, t, q: s.createDataFrame(rows, "id int, val string, event_ts timestamp")
+
+    ingest_jdbc_table(
+        spark,
+        spec,
+        reader=make_reader([(1, "inc_v1", datetime(2026, 1, 1, 10, 0)), (2, "inc_keep", datetime(2026, 1, 2, 10, 0))]),
+        now=datetime(2026, 1, 2, 12, 0),
+        target=tmp_table,
+    )
+    res = ingest_jdbc_table(
+        spark,
+        spec,
+        mode="period",
+        start="2026-01-01",
+        end="2026-01-02",
+        reader=make_reader([(1, "period_fixed", datetime(2026, 1, 1, 10, 0))]),
+        now=datetime(2026, 1, 3, 6, 0),
+        target=tmp_table,
+    )
+    assert (res.mode, res.write_mode, res.rows_read, res.row_count) == ("period", "overwrite_window", 1, 2)
+    got = {(r.id, r.val) for r in spark.table(tmp_table).select("after.*").collect()}
+    assert got == {(1, "period_fixed"), (2, "inc_keep")}
