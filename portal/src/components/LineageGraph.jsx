@@ -1,4 +1,4 @@
-import { useRef, useCallback, useMemo, useState, useEffect } from 'react'
+import { useCallback, useMemo, useEffect } from 'react'
 import {
   ReactFlow,
   Background,
@@ -11,8 +11,8 @@ import {
   MarkerType,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import { usePortal } from '../context/PortalContext'
 
-// Custom node component
 function LineageNodeComponent({ data }) {
   return (
     <div className={`lineage-node ${data.layer} ${data.highlight ? 'highlight' : ''}`}>
@@ -26,7 +26,6 @@ function LineageNodeComponent({ data }) {
 
 const nodeTypes = { lineageNode: LineageNodeComponent }
 
-// Layout: position nodes in columns by layer
 const LAYER_ORDER = ['source', 'bronze', 'silver', 'gold']
 const LAYER_X = { source: 0, bronze: 300, silver: 600, gold: 900 }
 const NODE_HEIGHT = 60
@@ -60,20 +59,22 @@ function layoutNodes(rawNodes) {
   return positioned
 }
 
-function layoutEdges(rawEdges) {
+function layoutEdges(rawEdges, isDark) {
+  const strokeColor = isDark ? '#52525b' : '#94a3b8'
   return rawEdges.map((e, i) => ({
     id: `e-${i}`,
     source: e.source,
     target: e.target,
-    animated: true,
-    style: { stroke: 'rgba(0, 212, 255, 0.3)', strokeWidth: 1.5 },
-    markerEnd: { type: MarkerType.ArrowClosed, color: 'rgba(0, 212, 255, 0.4)', width: 14, height: 14 },
+    animated: false,
+    style: { stroke: strokeColor, strokeWidth: 1.5 },
+    markerEnd: { type: MarkerType.ArrowClosed, color: strokeColor, width: 14, height: 14 },
   }))
 }
 
 export default function LineageGraph({ graph, onNodeClick }) {
+  const { isDark } = usePortal()
   const initialNodes = useMemo(() => layoutNodes(graph?.nodes || []), [graph])
-  const initialEdges = useMemo(() => layoutEdges(graph?.edges || []), [graph])
+  const initialEdges = useMemo(() => layoutEdges(graph?.edges || [], isDark), [graph, isDark])
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges)
@@ -110,16 +111,23 @@ export default function LineageGraph({ graph, onNodeClick }) {
       maxZoom={2}
       proOptions={{ hideAttribution: true }}
     >
-      <Background color="rgba(148, 163, 184, 0.06)" gap={20} />
+      <Background color={isDark ? 'rgba(255, 255, 255, 0.05)' : '#e2e8f0'} gap={20} />
       <Controls
-        style={{ background: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+        style={{
+          background: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+          boxShadow: 'var(--shadow-xs)',
+        }}
       />
       <MiniMap
         nodeColor={(n) => {
-          const colors = { source: '#7c3aed', bronze: '#cd7f32', silver: '#94a3b8', gold: '#f59e0b' }
+          const colors = { source: '#4f46e5', bronze: '#b45309', silver: '#64748b', gold: '#d97706' }
           return colors[n.data?.layer] || '#64748b'
         }}
-        style={{ background: 'var(--bg-deep)', borderColor: 'var(--border-subtle)' }}
+        style={{
+          background: 'var(--bg-subtle)',
+          borderColor: 'var(--border-subtle)',
+        }}
       />
     </ReactFlow>
   )

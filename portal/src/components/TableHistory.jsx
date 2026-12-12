@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { catalogAPI } from '../api'
+import { ClockIcon } from './Icons'
 
 export default function TableHistory({ layer, table }) {
   const navigate = useNavigate()
@@ -19,7 +20,7 @@ export default function TableHistory({ layer, table }) {
     setError(null)
     catalogAPI.tableHistory(layer, table)
       .then(setData)
-      .catch(e => setError(e.message))
+      .catch((e) => setError(e.message))
       .finally(() => setLoading(false))
   }, [layer, table])
 
@@ -57,11 +58,13 @@ export default function TableHistory({ layer, table }) {
               <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>{entry.snapshot_id}</td>
               <td>
                 <button
+                  type="button"
                   className="copy-btn"
                   onClick={() => openTimeTravel(entry.snapshot_id)}
-                  title="Open time-travel query in SQL Editor"
+                  title="Open time-travel query in SQL Workbench"
                 >
-                  ⏱ Query
+                  <ClockIcon size={12} />
+                  <span>Time travel</span>
                 </button>
               </td>
             </tr>
