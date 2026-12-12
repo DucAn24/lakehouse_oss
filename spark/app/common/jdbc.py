@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql.functions import col, lit
+from pyspark.sql.functions import col
 from pyspark.sql.functions import max as spark_max
 
 from common.catalog import append_rows, create_or_replace
@@ -150,6 +150,7 @@ def _overwrite_period_window(
     spark: SparkSession,
     bronze_df: DataFrame,
     target: str,
+    table_name: str,
     column: str,
     window: tuple[datetime, datetime],
 ) -> None:
@@ -159,11 +160,28 @@ def _overwrite_period_window(
         return
 
     lo, hi = window
-    # Iceberg overwrite(filter) deletes matching rows and inserts the new ones in one snapshot.
-    # A MERGE ON clause cannot do this: the join must be an equality of target and source columns,
-    # and a constant-false key is rejected.
-    in_window = col("after").getField(column).cast("timestamp")
-    bronze_df.writeTo(target).overwrite((in_window >= lit(lo)) & (in_window < lit(hi)))
+    col_sql = column.replace("`", "``")
+    view = f"_jdbc_period_{table_name}"
+    bronze_df.createOrReplaceTempView(view)
+    try:
+        # Iceberg's DataFrameWriterV2.overwrite(filter) is file-level only and throws
+        # ValidationException whenever a file partially matches (unpartitioned tables, multi-day
+        # files, or nested struct metrics). MERGE INTO performs row-level copy-on-write in one
+        # atomic snapshot; disjoint non-foldable equi-keys keep Spark on a linear hash/sort-merge
+        # join while ensuring no target row matches a source row.
+        spark.sql(f"""
+            MERGE INTO {target} t
+            USING {view} s
+            ON (CASE WHEN xxhash64(t.after.`{col_sql}`) = 0 THEN -2 ELSE -4 END)
+             = (CASE WHEN xxhash64(s.after.`{col_sql}`) = 0 THEN -1 ELSE -3 END)
+            WHEN NOT MATCHED THEN INSERT *
+            WHEN NOT MATCHED BY SOURCE
+                AND CAST(t.after.`{col_sql}` AS TIMESTAMP) >= TIMESTAMP {sql_literal(lo)}
+                AND CAST(t.after.`{col_sql}` AS TIMESTAMP) < TIMESTAMP {sql_literal(hi)}
+                THEN DELETE
+        """)
+    finally:
+        spark.catalog.dropTempView(view)
 
 
 @dataclass
@@ -263,7 +281,7 @@ def ingest_jdbc_table(
                     append_rows(bronze_df, target)
             else:
                 assert window is not None
-                _overwrite_period_window(spark, bronze_df, target, column, window)
+                _overwrite_period_window(spark, bronze_df, target, spec.name, column, window)
         finally:
             bronze_df.unpersist()
         row_count = spark.table(target).count() if spark.catalog.tableExists(target) else 0

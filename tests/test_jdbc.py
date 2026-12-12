@@ -490,3 +490,51 @@ def test_jdbc_period_load_overwrites_only_target_window(spark, tmp_table):
     assert len(snapshot_ids(spark, tmp_table)) == 4
     got_after_empty = {(r.id, r.val) for r in spark.table(tmp_table).select("after.*").collect()}
     assert got_after_empty == {(3, "d2_keep")}
+
+
+def test_jdbc_period_load_rewrites_mixed_window_file_atomically(spark, tmp_table):
+    """A single data file spanning multiple days must be rewritten at row level, not rejected."""
+    spec = BronzeTable(
+        name="jdbc_period_mixed",
+        topic="erp.public.jdbc_period_mixed",
+        keys=("id",),
+        columns={"id": "int", "val": "string", "event_ts": "timestamp"},
+        repartition=1,
+        jdbc=JdbcSource(connection="erp", table="public.jdbc_period_mixed"),
+        load=LoadSpec(mode="period", column="event_ts", period="day", periods=2),
+    )
+
+    def make_reader(rows):
+        return lambda s, t, q: s.createDataFrame(rows, "id int, val string, event_ts timestamp")
+
+    # Initial 2-day load writes both Day 1 and Day 2 into one Parquet file (repartition=1)
+    r1 = ingest_jdbc_table(
+        spark,
+        spec,
+        start="2026-01-01",
+        end="2026-01-03",
+        reader=make_reader(
+            [
+                (1, "d1_old", datetime(2026, 1, 1, 10, 0)),
+                (2, "d2_keep", datetime(2026, 1, 2, 10, 0)),
+            ]
+        ),
+        now=datetime(2026, 1, 3, 6, 0),
+        target=tmp_table,
+    )
+    assert (r1.rows_read, r1.row_count) == (2, 2)
+
+    # Single-day backfill must rewrite only Day 1 out of that shared file in one snapshot
+    r2 = ingest_jdbc_table(
+        spark,
+        spec,
+        start="2026-01-01",
+        end="2026-01-02",
+        reader=make_reader([(1, "d1_new", datetime(2026, 1, 1, 10, 0))]),
+        now=datetime(2026, 1, 4, 6, 0),
+        target=tmp_table,
+    )
+    assert (r2.rows_read, r2.row_count) == (1, 2)
+    assert len(snapshot_ids(spark, tmp_table)) == 2
+    got = {(r.id, r.val) for r in spark.table(tmp_table).select("after.*").collect()}
+    assert got == {(1, "d1_new"), (2, "d2_keep")}
