@@ -4,11 +4,19 @@ import hmac
 import logging
 import os
 
+from typing import Any, Dict
+
 from fastapi import Depends, FastAPI, Header, Query, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
 
 from core import iceberg
+from core.auth import (
+    allowed_layers_for_role,
+    ensure_layer_allowed,
+    get_current_user,
+    require_roles,
+)
 from core.metadata import store
 from core.lineage import lineage
 
@@ -58,9 +66,15 @@ async def health():
 # ---------------------------------------------------------------------------
 
 @app.get("/tables", dependencies=[Depends(verify_api_key)])
-def list_tables(layer: str = Query(None, description="Filter by layer: bronze, silver, gold")):
-    """List all tables, optionally filtered by layer."""
-    tables = store.all_tables(layer=layer)
+def list_tables(
+    layer: str = Query(None, description="Filter by layer: bronze, silver, gold"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """List all tables, optionally filtered by layer and scoped by user role."""
+    if layer is not None and layer != "":
+        ensure_layer_allowed(current_user, layer)
+    allowed_layers = allowed_layers_for_role(current_user["role"])
+    tables = [t for t in store.all_tables(layer=layer) if t.get("layer") in allowed_layers]
     # Return lightweight summaries (no full column list)
     return {
         "tables": [
@@ -80,8 +94,13 @@ def list_tables(layer: str = Query(None, description="Filter by layer: bronze, s
 
 
 @app.get("/tables/{layer}/{table}", dependencies=[Depends(verify_api_key)])
-def get_table(layer: str, table: str):
+def get_table(
+    layer: str,
+    table: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """Full table detail: columns, descriptions, FK relationships, DQ, and keys."""
+    ensure_layer_allowed(current_user, layer)
     info = store.get_table(layer, table)
     if not info:
         raise HTTPException(status_code=404, detail=f"Table {layer}/{table} not found")
@@ -89,8 +108,14 @@ def get_table(layer: str, table: str):
 
 
 @app.get("/tables/{layer}/{table}/sample", dependencies=[Depends(verify_api_key)])
-def get_sample(layer: str, table: str, limit: int = Query(10, ge=1, le=50)):
+def get_sample(
+    layer: str,
+    table: str,
+    limit: int = Query(10, ge=1, le=50),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """Fetch sample rows from a silver or gold table."""
+    ensure_layer_allowed(current_user, layer)
     info = store.get_table(layer, table)
     if not info:
         raise HTTPException(status_code=404, detail=f"Table {layer}/{table} not found")
@@ -118,21 +143,37 @@ def _iceberg(fetch, layer: str, table: str, *args):
 
 
 @app.get("/tables/{layer}/{table}/snapshots", dependencies=[Depends(verify_api_key)])
-def get_snapshots(layer: str, table: str, limit: int = Query(50, ge=1, le=500)):
+def get_snapshots(
+    layer: str,
+    table: str,
+    limit: int = Query(50, ge=1, le=500),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """Iceberg snapshots, newest first: operation and added / deleted / total record counts."""
+    ensure_layer_allowed(current_user, layer)
     snaps = _iceberg(iceberg.snapshots, layer, table, limit)
     return {"table": iceberg.identifier(layer, table), "snapshots": snaps, "count": len(snaps)}
 
 
 @app.get("/tables/{layer}/{table}/history", dependencies=[Depends(verify_api_key)])
-def get_history(layer: str, table: str):
+def get_history(
+    layer: str,
+    table: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """Iceberg snapshot log: which snapshot was current when (time-travel targets)."""
+    ensure_layer_allowed(current_user, layer)
     return {"table": iceberg.identifier(layer, table), "history": _iceberg(iceberg.history, layer, table)}
 
 
 @app.get("/tables/{layer}/{table}/properties", dependencies=[Depends(verify_api_key)])
-def get_properties(layer: str, table: str):
+def get_properties(
+    layer: str,
+    table: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """Iceberg format metadata: location, current snapshot, partition spec, sort order, table properties."""
+    ensure_layer_allowed(current_user, layer)
     return _iceberg(iceberg.table_properties, layer, table)
 
 
@@ -141,9 +182,14 @@ def get_properties(layer: str, table: str):
 # ---------------------------------------------------------------------------
 
 @app.get("/search", dependencies=[Depends(verify_api_key)])
-def search_tables(q: str = Query(..., min_length=1, description="Search query")):
-    """Search tables, columns, and descriptions."""
-    return {"results": store.search(q), "query": q}
+def search_tables(
+    q: str = Query(..., min_length=1, description="Search query"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Search tables, columns, and descriptions within permitted layers."""
+    allowed_layers = allowed_layers_for_role(current_user["role"])
+    results = [r for r in store.search(q) if r.get("layer") in allowed_layers]
+    return {"results": results, "query": q}
 
 
 # ---------------------------------------------------------------------------
@@ -151,17 +197,46 @@ def search_tables(q: str = Query(..., min_length=1, description="Search query"))
 # ---------------------------------------------------------------------------
 
 @app.get("/lineage", dependencies=[Depends(verify_api_key)])
-def get_lineage():
-    """Full lineage graph (all layers)."""
-    return lineage.full_graph()
+def get_lineage(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """Full lineage graph (scoped to allowed layers for viewer)."""
+    graph = lineage.full_graph()
+    allowed_layers = allowed_layers_for_role(current_user["role"])
+    if allowed_layers == {"gold"}:
+        nodes = [n for n in graph.get("nodes", []) if n.get("layer") == "gold"]
+        node_ids = {n["id"] for n in nodes}
+        edges = [e for e in graph.get("edges", []) if e["source"] in node_ids and e["target"] in node_ids]
+        return {"nodes": nodes, "edges": edges}
+    return graph
 
 
 @app.get("/lineage/{table}", dependencies=[Depends(verify_api_key)])
-def get_table_lineage(table: str):
-    """Upstream/downstream lineage for one table."""
+def get_table_lineage(table: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+    """Upstream/downstream lineage for one table (scoped to allowed layers for viewer)."""
+    allowed_layers = allowed_layers_for_role(current_user["role"])
+    if allowed_layers == {"gold"} and not store.get_table("gold", table):
+        if store.get_table("bronze", table) or store.get_table("silver", table):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{current_user['role']}' does not have access to lineage for '{table}'",
+            )
+
     result = lineage.table_lineage(table)
     if not result["nodes"]:
         raise HTTPException(status_code=404, detail=f"No lineage found for table '{table}'")
+
+    if allowed_layers == {"gold"}:
+        nodes = [n for n in result.get("nodes", []) if n.get("layer") == "gold"]
+        if not nodes:
+            raise HTTPException(status_code=404, detail=f"No lineage found for table '{table}'")
+        node_ids = {n["id"] for n in nodes}
+        edges = [e for e in result.get("edges", []) if e["source"] in node_ids and e["target"] in node_ids]
+        return {
+            "nodes": nodes,
+            "edges": edges,
+            "upstream": [nid for nid in result.get("upstream", []) if nid in node_ids],
+            "downstream": [nid for nid in result.get("downstream", []) if nid in node_ids],
+            "focus": [nid for nid in result.get("focus", []) if nid in node_ids],
+        }
     return result
 
 
@@ -170,16 +245,23 @@ def get_table_lineage(table: str):
 # ---------------------------------------------------------------------------
 
 @app.get("/stats", dependencies=[Depends(verify_api_key)])
-def get_stats():
-    """Platform-level statistics."""
-    return store.stats()
+def get_stats(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """Platform-level statistics (scoped to allowed layers)."""
+    stats = dict(store.stats())
+    allowed_layers = allowed_layers_for_role(current_user["role"])
+    if allowed_layers == {"gold"}:
+        layers = dict(stats.get("layers") or {})
+        gold_count = int(layers.get("gold", 0))
+        stats["layers"] = {"gold": gold_count}
+        stats["total_tables"] = gold_count
+    return stats
 
 
 # ---------------------------------------------------------------------------
 # Cache management
 # ---------------------------------------------------------------------------
 
-@app.post("/cache/invalidate", dependencies=[Depends(verify_api_key)])
+@app.post("/cache/invalidate", dependencies=[Depends(verify_api_key), Depends(require_roles("admin", "analyst"))])
 def invalidate_cache(x_requested_with: str = Header(None)):
     """Force refresh metadata and lineage caches.
 

@@ -9,6 +9,12 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 3002,
     proxy: {
+      '/api/auth': {
+        target: 'http://fastapi:8000',
+        rewrite: (path) => path.replace(/^\/api\/auth/, '/auth'),
+        changeOrigin: true,
+        headers: apiKeyHeaders,
+      },
       '/api/catalog': {
         target: 'http://catalog-api:8000',
         rewrite: (path) => path.replace(/^\/api\/catalog/, ''),

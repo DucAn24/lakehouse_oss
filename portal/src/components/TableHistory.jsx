@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { catalogAPI } from '../api'
+import { useAuth } from '../context/AuthContext'
 import { ClockIcon } from './Icons'
 
 export default function TableHistory({ layer, table }) {
   const navigate = useNavigate()
+  const { canExecuteSql } = useAuth()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -48,7 +50,7 @@ export default function TableHistory({ layer, table }) {
           <tr>
             <th>Made Current At</th>
             <th>Snapshot ID</th>
-            <th>Time Travel</th>
+            {canExecuteSql && <th>Time Travel</th>}
           </tr>
         </thead>
         <tbody>
@@ -56,17 +58,19 @@ export default function TableHistory({ layer, table }) {
             <tr key={i}>
               <td>{entry.made_current_at?.replace('T', ' ').slice(0, 19)}</td>
               <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>{entry.snapshot_id}</td>
-              <td>
-                <button
-                  type="button"
-                  className="copy-btn"
-                  onClick={() => openTimeTravel(entry.snapshot_id)}
-                  title="Open time-travel query in SQL Workbench"
-                >
-                  <ClockIcon size={12} />
-                  <span>Time travel</span>
-                </button>
-              </td>
+              {canExecuteSql && (
+                <td>
+                  <button
+                    type="button"
+                    className="copy-btn"
+                    onClick={() => openTimeTravel(entry.snapshot_id)}
+                    title="Open time-travel query in SQL Workbench"
+                  >
+                    <ClockIcon size={12} />
+                    <span>Time travel</span>
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

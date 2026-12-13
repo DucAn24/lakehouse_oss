@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { catalogAPI } from '../api'
+import { useAuth } from '../context/AuthContext'
 import { ClockIcon } from './Icons'
 
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString())
 
 export default function Snapshots({ layer, table }) {
   const navigate = useNavigate()
+  const { canExecuteSql } = useAuth()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -55,7 +57,7 @@ export default function Snapshots({ layer, table }) {
             <th>Total Records</th>
             <th>Files</th>
             <th>Snapshot ID</th>
-            <th>Time Travel</th>
+            {canExecuteSql && <th>Time Travel</th>}
           </tr>
         </thead>
         <tbody>
@@ -71,17 +73,19 @@ export default function Snapshots({ layer, table }) {
               <td>{fmt(s.total_records)}</td>
               <td>{fmt(s.total_files)}</td>
               <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>{s.snapshot_id}</td>
-              <td>
-                <button
-                  type="button"
-                  className="copy-btn"
-                  onClick={() => openTimeTravel(s.snapshot_id)}
-                  title="Open time-travel query in SQL Workbench"
-                >
-                  <ClockIcon size={12} />
-                  <span>Time travel</span>
-                </button>
-              </td>
+              {canExecuteSql && (
+                <td>
+                  <button
+                    type="button"
+                    className="copy-btn"
+                    onClick={() => openTimeTravel(s.snapshot_id)}
+                    title="Open time-travel query in SQL Workbench"
+                  >
+                    <ClockIcon size={12} />
+                    <span>Time travel</span>
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

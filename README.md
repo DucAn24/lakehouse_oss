@@ -281,6 +281,7 @@ A modern single-page web portal running on port `3002` under the `apps` profile 
 - **Table Inspector**: Detailed column schema, data types, foreign key relationships, sample data, Iceberg location, and **snapshot history** (operation, added / deleted / total records) with one-click time-travel (`FOR VERSION AS OF`) links into the SQL Editor.
 - **Interactive DAG Lineage**: Visual React Flow graph mapping data progression from PostgreSQL sources (Olist & Clickstream) → Bronze Iceberg (including lookup joins) → Silver Domain Entities → Gold Dimensions & Facts.
 - **SQL Editor & Embedded LakeBot**: Interactive Trino SQL editor with persisted query history, configurable row limits (`50`–`1000`), result pagination, and CSV export, plus LakeBot with safe `marked` markdown rendering and Chart.js visualizations. Nginx forwards `API_KEY` as `X-API-Key` server-side when enabled.
+- **Authentication & Role-Based Access Control (RBAC)**: Built-in HS256 JWT login backed by PostgreSQL (`portal` database, `portal_users` table), seeded from `PORTAL_ADMIN_USER` / `PORTAL_ADMIN_PASSWORD` in `.env` and signed with `PORTAL_JWT_SECRET`. Supports three roles: **Admin** (all layers, SQL Workbench, cache refresh, user management at `/admin/users`), **Analyst** (all layers, SQL Workbench, cache refresh, Dashboard, AI Analyst), and **Viewer** (Dashboard, Gold-scoped AI Analyst, Gold-only Catalog & Lineage; SQL Workbench and Bronze/Silver layers blocked).
 
 ---
 
@@ -298,7 +299,7 @@ A modern single-page web portal running on port `3002` under the `apps` profile 
 | **PostgreSQL** | `localhost:5432` | `5432` | OLTP source database (`orders`) | `POSTGRES_USER` / `POSTGRES_PASSWORD` |
 | **Apache Kafka** | `localhost:29092` | `9092` | KRaft distributed event broker | — |
 | **Grafana** *(apps)* | [localhost:3001](http://localhost:3001) | `3000` | Pre-provisioned dashboards & alerts | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` |
-| **Lakehouse Portal** *(apps)* | [localhost:3002](http://localhost:3002) | `80` | Gold BI dashboards, data catalog, lineage, SQL Editor & LakeBot | — |
+| **Lakehouse Portal** *(apps)* | [localhost:3002](http://localhost:3002) | `80` | Gold BI dashboards, data catalog, lineage, SQL Editor, LakeBot & User Management | `PORTAL_ADMIN_USER` / `PORTAL_ADMIN_PASSWORD` |
 | **Catalog API** *(apps)* | [localhost:8087](http://localhost:8087) | `8000` | Metadata catalog, lineage & search API | — |
 | **Kafka UI** *(apps)* | [localhost:8085](http://localhost:8085) | `8080` | Topic message & consumer inspector | — |
 | **FastAPI / Chatbot** *(apps)* | [localhost:8000](http://localhost:8000) (API only, UI is in the portal) | `8000` | SQL API & MiMo AI query assistant | — |
