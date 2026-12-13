@@ -1,18 +1,32 @@
 import { useState, useEffect, useMemo } from 'react'
 import { catalogAPI } from '../api'
+import { useAuth } from '../context/AuthContext'
 import TableCard from '../components/TableCard'
 import { SearchIcon } from '../components/Icons'
 
-const LAYERS = ['all', 'bronze', 'silver', 'gold']
+const ALL_LAYERS = ['all', 'bronze', 'silver', 'gold']
 
 export default function CatalogPage() {
+  const { allowedLayers } = useAuth()
+  const isGoldOnly = allowedLayers.length === 1 && allowedLayers[0] === 'gold'
+  const availableLayerTabs = useMemo(
+    () => (isGoldOnly ? ['gold'] : ALL_LAYERS),
+    [isGoldOnly],
+  )
+
   const [tables, setTables] = useState([])
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [layer, setLayer] = useState('all')
+  const [layer, setLayer] = useState(() => (isGoldOnly ? 'gold' : 'all'))
   const [search, setSearch] = useState('')
   const [searchResults, setSearchResults] = useState(null)
   const [searching, setSearching] = useState(false)
+
+  useEffect(() => {
+    if (isGoldOnly && layer !== 'gold') {
+      setLayer('gold')
+    }
+  }, [isGoldOnly, layer])
 
   useEffect(() => {
     Promise.all([
@@ -114,7 +128,7 @@ export default function CatalogPage() {
         </div>
 
         <div className="layer-tabs">
-          {LAYERS.map((l) => (
+          {availableLayerTabs.map((l) => (
             <button
               key={l}
               type="button"

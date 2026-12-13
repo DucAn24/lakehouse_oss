@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { catalogAPI } from '../api'
+import { useAuth } from '../context/AuthContext'
+import { AccessDenied } from '../components/ProtectedRoute'
 import ColumnTable from '../components/ColumnTable'
 import SampleData from '../components/SampleData'
 import Snapshots from '../components/Snapshots'
@@ -12,16 +14,33 @@ import { ArrowLeftIcon, LineageIcon, RefreshIcon } from '../components/Icons'
 export default function TablePage() {
   const { layer, table } = useParams()
   const navigate = useNavigate()
+  const { canAccessLayer, canInvalidateCache } = useAuth()
+  const layerAllowed = canAccessLayer(layer)
   const [info, setInfo] = useState(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    if (!layerAllowed) {
+      setLoading(false)
+      return
+    }
     setLoading(true)
     catalogAPI.tableDetail(layer, table)
       .then(setInfo)
       .catch((err) => console.error(err))
       .finally(() => setLoading(false))
-  }, [layer, table])
+  }, [layer, table, layerAllowed])
+
+  if (!layerAllowed) {
+    return (
+      <AccessDenied
+        title="Layer Restricted"
+        message={`Your account does not have permission to inspect tables in the '${layer}' layer.`}
+        backTo="/catalog"
+        backLabel="Back to Gold Catalog"
+      />
+    )
+  }
 
   if (loading) {
     return (
@@ -71,18 +90,20 @@ export default function TablePage() {
             <LineageIcon size={14} />
             <span>View Lineage</span>
           </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              catalogAPI.invalidateCache()
-                .then(() => window.location.reload())
-                .catch((err) => console.error('Cache invalidation failed:', err))
-            }}
-          >
-            <RefreshIcon size={14} />
-            <span>Refresh Metadata</span>
-          </button>
+          {canInvalidateCache && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                catalogAPI.invalidateCache()
+                  .then(() => window.location.reload())
+                  .catch((err) => console.error('Cache invalidation failed:', err))
+              }}
+            >
+              <RefreshIcon size={14} />
+              <span>Refresh Metadata</span>
+            </button>
+          )}
         </div>
       </div>
 

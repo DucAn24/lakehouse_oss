@@ -419,6 +419,11 @@ services:
       <<: *common-env
       API_KEY: ${API_KEY:-}
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3002,http://localhost:5173}
+      PORTAL_JWT_SECRET: ${PORTAL_JWT_SECRET:?Set PORTAL_JWT_SECRET in .env}
+      PORTAL_JWT_EXPIRE_MINUTES: ${PORTAL_JWT_EXPIRE_MINUTES:-480}
+      PORTAL_ADMIN_USER: ${PORTAL_ADMIN_USER:-admin}
+      PORTAL_ADMIN_PASSWORD: ${PORTAL_ADMIN_PASSWORD:?Set PORTAL_ADMIN_PASSWORD in .env}
+      PORTAL_AUTH_DB: ${PORTAL_AUTH_DB:-portal}
       MIMO_API_KEY: ${MIMO_API_KEY:-}
       MIMO_BASE_URL: ${MIMO_BASE_URL:-https://api.xiaomimimo.com/v1}
       MIMO_MODEL: ${MIMO_MODEL:-mimo-v2.5}
@@ -430,7 +435,8 @@ services:
       - ./api:/app
       - ./dbt/models:/dbt/models:ro  # table/column docs + FKs for the chatbot's schema prompt
     depends_on:
-      - trino
+      postgres: { condition: service_healthy }
+      trino: { condition: service_started }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 10s
@@ -448,6 +454,7 @@ services:
     environment:
       <<: *common-env
       API_KEY: ${API_KEY:-}
+      PORTAL_JWT_SECRET: ${PORTAL_JWT_SECRET:?Set PORTAL_JWT_SECRET in .env}
       DBT_MODELS_DIR: /dbt/models
       TABLES_PY_PATH: /common/tables.py
       METADATA_DIR: /metadata

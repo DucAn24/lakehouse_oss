@@ -3,6 +3,7 @@ import trino
 from trino.exceptions import TrinoUserError
 from typing import Dict, Any
 from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 from datetime import datetime, date
 import logging
@@ -14,9 +15,15 @@ _BLOCKED_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 _BLOCKED_SCHEMAS = re.compile(r'(?:"|\b)(system|information_schema)"?\s*\.', re.IGNORECASE)
+_NON_GOLD_SCHEMAS = re.compile(r'(?:"|\b)(bronze|silver|monitoring)"?\s*\.', re.IGNORECASE)
+_FROM_JOIN_DOTTED = re.compile(
+    r'(?:FROM|JOIN)\s+((?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*))+)',
+    re.IGNORECASE,
+)
 _SINGLE_QUOTED_LITERAL = re.compile(r"'(?:''|[^'])*'")
 _READ_QUERY_START = re.compile(r"^(SELECT|WITH)\b", re.IGNORECASE)
 _MAX_QUERY_LIMIT = 1000
+_gold_only_mode: ContextVar[bool] = ContextVar("gold_only_mode", default=False)
 
 
 def _strip_single_quoted_literals(sql: str) -> str:
@@ -55,6 +62,32 @@ def is_safe_query(sql: str) -> tuple[bool, str]:
     if _BLOCKED_SCHEMAS.search(stripped):
         return False, "Access to system schemas is not allowed."
     return True, ""
+
+
+def check_gold_only_query(sql: str) -> tuple[bool, str]:
+    """Ensure SQL only references lakehouse.gold tables (used for viewer-scoped chatbot queries)."""
+    stripped = _strip_single_quoted_literals(sql)
+    if _NON_GOLD_SCHEMAS.search(stripped):
+        return False, "Role 'viewer' can only query lakehouse.gold tables."
+
+    for match in _FROM_JOIN_DOTTED.finditer(stripped):
+        parts = [p.strip().strip('"').lower() for p in match.group(1).split(".")]
+        if len(parts) == 2 and parts[0] != "gold":
+            return False, "Role 'viewer' can only query lakehouse.gold tables."
+        if len(parts) >= 3 and (parts[0] != "lakehouse" or parts[1] != "gold"):
+            return False, "Role 'viewer' can only query lakehouse.gold tables."
+
+    return True, ""
+
+
+@contextmanager
+def gold_only_query_scope(enabled: bool):
+    """Temporarily enforce Gold-only table access inside execute_raw_query for the current context."""
+    token = _gold_only_mode.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _gold_only_mode.reset(token)
 
 
 load_dotenv()
@@ -145,6 +178,11 @@ def execute_raw_query(sql: str, limit: int = 50, validate: bool = True) -> Dict[
     safe, reason = is_safe_query(sql)
     if not safe:
         raise ValueError(reason)
+
+    if _gold_only_mode.get():
+        gold_ok, gold_reason = check_gold_only_query(sql)
+        if not gold_ok:
+            raise ValueError(gold_reason)
 
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise ValueError("Query limit must be a positive integer.")

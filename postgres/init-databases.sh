@@ -5,9 +5,10 @@ set -e
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
     CREATE DATABASE airflow;
     CREATE DATABASE polaris;
+    CREATE DATABASE portal;
 EOSQL
 
-echo "Additional databases created: airflow, polaris"
+echo "Additional databases created: airflow, polaris, portal"
 
 # Create Olist tables in the orders database
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-'EOSQL'

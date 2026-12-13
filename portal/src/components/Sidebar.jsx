@@ -2,6 +2,7 @@ import { NavLink, useLocation } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { catalogAPI } from '../api'
 import { usePortal } from '../context/PortalContext'
+import { useAuth } from '../context/AuthContext'
 import {
   BrandLogoIcon,
   CatalogIcon,
@@ -9,16 +10,18 @@ import {
   LineageIcon,
   SparklesIcon,
   SqlIcon,
+  UsersIcon,
 } from './Icons'
 
 export default function Sidebar() {
   const [stats, setStats] = useState(null)
   const location = useLocation()
   const { sidebarOpen, setSidebarOpen } = usePortal()
+  const { user, canExecuteSql, canManageUsers } = useAuth()
 
   useEffect(() => {
     catalogAPI.stats().then(setStats).catch(() => {})
-  }, [])
+  }, [user?.id, user?.role])
 
   return (
     <>
@@ -75,14 +78,29 @@ export default function Sidebar() {
               <LineageIcon />
               <span>Data Lineage</span>
             </NavLink>
-            <NavLink
-              to="/sql"
-              className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
-            >
-              <SqlIcon />
-              <span>SQL Workbench</span>
-            </NavLink>
+            {canExecuteSql && (
+              <NavLink
+                to="/sql"
+                className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
+              >
+                <SqlIcon />
+                <span>SQL Workbench</span>
+              </NavLink>
+            )}
           </div>
+
+          {canManageUsers && (
+            <div className="sidebar-section">
+              <div className="sidebar-section-label">Administration</div>
+              <NavLink
+                to="/admin/users"
+                className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
+              >
+                <UsersIcon />
+                <span>Users &amp; Access</span>
+              </NavLink>
+            </div>
+          )}
         </nav>
 
         <div className="sidebar-footer">

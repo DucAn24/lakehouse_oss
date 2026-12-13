@@ -16,6 +16,7 @@ import {
   Filler,
 } from 'chart.js'
 import { usePortal } from '../context/PortalContext'
+import { useAuth } from '../context/AuthContext'
 import { ExternalCodeIcon } from './Icons'
 
 ChartJS.register(
@@ -212,6 +213,7 @@ export function KpiCard({ label, value, sub, badge, badgeTone = 'info', accent =
 export function WidgetCard({ title, subtitle, models = [], sql, span = 1, children }) {
   const navigate = useNavigate()
   const { isExecutive } = usePortal()
+  const { canExecuteSql } = useAuth()
 
   return (
     <div className={`dashboard-widget surface-card span-${span}`}>
@@ -233,7 +235,7 @@ export function WidgetCard({ title, subtitle, models = [], sql, span = 1, childr
                 {m}
               </button>
             ))}
-          {sql && (
+          {sql && canExecuteSql && (
             <button
               type="button"
               className={`widget-sql-btn${isExecutive ? ' executive-subtle' : ''}`}

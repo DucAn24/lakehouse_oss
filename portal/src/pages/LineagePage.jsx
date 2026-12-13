@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { catalogAPI } from '../api'
+import { useAuth } from '../context/AuthContext'
 import LineageGraph from '../components/LineageGraph'
 
 const LAYER_COLORS = {
@@ -15,6 +16,8 @@ export default function LineagePage() {
   const [loading, setLoading] = useState(true)
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
+  const { allowedLayers, canAccessLayer } = useAuth()
+  const isGoldOnly = allowedLayers.length === 1 && allowedLayers[0] === 'gold'
   const focusTable = searchParams.get('focus')
 
   useEffect(() => {
@@ -49,10 +52,14 @@ export default function LineagePage() {
   }, [focusTable])
 
   const handleNodeClick = (nodeData) => {
-    if (nodeData.table && nodeData.layer !== 'source') {
+    if (nodeData.table && nodeData.layer !== 'source' && canAccessLayer(nodeData.layer)) {
       navigate(`/catalog/${nodeData.layer}/${nodeData.table}`)
     }
   }
+
+  const visibleLegendEntries = isGoldOnly
+    ? Object.entries(LAYER_COLORS).filter(([key]) => key === 'gold')
+    : Object.entries(LAYER_COLORS)
 
   return (
     <div className="animate-fade-in">
@@ -80,7 +87,7 @@ export default function LineagePage() {
 
       {/* Legend */}
       <div className="lineage-legend">
-        {Object.entries(LAYER_COLORS).map(([key, { bg, label }]) => (
+        {visibleLegendEntries.map(([key, { bg, label }]) => (
           <div className="legend-item" key={key}>
             <div className="legend-dot" style={{ background: bg }} />
             <span>{label}</span>
