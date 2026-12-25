@@ -79,10 +79,10 @@ def spark(request):
 
 @pytest.fixture(scope="session")
 def trino_lake(spark, iceberg_lake):
-    """Trino on the test catalog, to run the dbt gold models (needs Docker and dbt-trino)."""
-    pytest.importorskip("dbt.adapters.trino", reason="dbt-trino not installed")
+    """Trino on the test catalog to verify serving, while dbt-duckdb builds gold (needs Docker and dbt-duckdb)."""
+    pytest.importorskip("dbt.adapters.duckdb", reason="dbt-duckdb not installed")
     if iceberg_lake is None:
-        pytest.skip("Docker not available (the dbt gold models run on Trino + Polaris + S3 (SeaweedFS) containers)")
+        pytest.skip("Docker not available (Trino serving check runs on Trino + Polaris + S3 (SeaweedFS) containers)")
     iceberg_lake.start_trino()
     return iceberg_lake
 

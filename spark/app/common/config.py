@@ -1,7 +1,13 @@
-import os
-import logging
+from __future__ import annotations
 
-from pyspark.sql import SparkSession
+import logging
+import os
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pyspark.sql import SparkSession
+
+PROCESSING_ENGINES = ("spark", "duckdb")
 
 S3_ACCESS_KEY = os.environ.get("AWS_ACCESS_KEY_ID", "admin")
 S3_SECRET_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
@@ -62,7 +68,20 @@ def iceberg_catalog_conf() -> dict[str, str]:
     return conf
 
 
+def resolve_engine(cli_engine: str | None = None, table_engine: str | None = None) -> str:
+    """Resolve processing engine with precedence: CLI arg > table YAML > PROCESSING_ENGINE env > 'spark'."""
+    raw = cli_engine if cli_engine is not None else (
+        table_engine if table_engine is not None else os.environ.get("PROCESSING_ENGINE", "spark")
+    )
+    engine = raw.strip().lower()
+    if engine not in PROCESSING_ENGINES:
+        raise ValueError(f"Invalid processing engine {raw!r}; expected one of {list(PROCESSING_ENGINES)}")
+    return engine
+
+
 def create_spark_session(app_name: str) -> SparkSession:
+    from pyspark.sql import SparkSession
+
     builder = (
         SparkSession.builder.appName(app_name)
         .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")

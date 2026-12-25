@@ -2,9 +2,12 @@ version: 2
 
 sources:
   - name: silver
-    description: Cleaned domain Iceberg tables written by the Spark silver jobs (MERGE upserts, one snapshot per run).
-    database: "{{ env_var('TRINO_CATALOG', 'lakehouse') }}"
+    description: Cleaned domain Iceberg tables written by the Spark/DuckDB silver jobs (MERGE upserts, one snapshot per run).
+    database: "{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}"
     schema: silver
+    meta:
+      plugin: iceberg
+      save_mode: ignore
     tables:
       - name: olist_customers
       - name: olist_sellers

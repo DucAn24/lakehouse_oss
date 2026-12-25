@@ -1,11 +1,10 @@
 {% macro hash_key(columns) -%}
-    {#- Stable BIGINT surrogate key: xxhash64 of the natural key, so a full rebuild gives every row the
-        same key again. -1 stays reserved for the UNKNOWN member of each dimension. -#}
-    from_big_endian_64(xxhash64(to_utf8(
+    {#- Stable non-negative 63-bit BIGINT surrogate key via DuckDB hash(); -1 stays reserved for UNKNOWN. -#}
+    cast(hash(
         {%- for column in columns %}
         coalesce(cast({{ column }} as varchar), '<null>'){% if not loop.last %} || '|' ||{% endif %}
         {%- endfor %}
-    )))
+    ) >> 1 as bigint)
 {%- endmacro %}
 
 
@@ -16,7 +15,7 @@
 
 
 {% macro gold_properties() -%}
-    {#- Trino Iceberg table properties of every gold model. Polaris places the table under the
+    {#- Iceberg table properties of every gold model. Polaris places the table under the
         catalog's base location (s3://lakehouse/gold/...); spec v2 keeps it readable by every engine. -#}
     {{ return({"format_version": "2"}) }}
 {%- endmacro %}

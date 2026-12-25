@@ -13,11 +13,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from airflow import DAG
-from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
 
 from alerting import notify_failure
 from silver_tasks import build_silver_tasks
-from spark_submit_defaults import dq_kwargs
+from spark_submit_defaults import build_dq_task
 
 DEFAULT_ARGS = {
     "owner": "data-engineering",
@@ -41,6 +40,6 @@ with DAG(
 ) as dag:
     silver_tasks = build_silver_tasks()
 
-    dq_silver = SparkSubmitOperator(task_id="dq_silver", **dq_kwargs("silver"))
+    dq_silver = build_dq_task("silver")
 
     silver_tasks[-1] >> dq_silver

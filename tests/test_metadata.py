@@ -133,3 +133,56 @@ def test_silver_metadata_covers_all_silver_tables():
     assert "olist_customers" in specs
     assert "click_events" in specs
     assert all(spec.keys for spec in specs.values())
+
+
+def test_silver_engine_override_validation(tmp_path):
+    _write_yaml(
+        tmp_path / "bronze" / "t_raw.yml",
+        {"table": "t_raw", "source": {"topic": "db.public.t_raw"}, "keys": ["id"], "columns": {"id": "string"}},
+    )
+    _write_yaml(
+        tmp_path / "silver" / "t_duck.yml",
+        {"table": "t_duck", "source": "t_raw", "engine": "duckdb", "keys": ["id"], "columns": {"id": {}}},
+    )
+    _write_yaml(
+        tmp_path / "silver" / "t_spark.yml",
+        {"table": "t_spark", "source": "t_raw", "engine": "spark", "keys": ["id"], "columns": {"id": {}}},
+    )
+    _write_yaml(
+        tmp_path / "silver" / "t_default.yml",
+        {"table": "t_default", "source": "t_raw", "keys": ["id"], "columns": {"id": {}}},
+    )
+    _, silver = load_metadata(tmp_path)
+    assert silver["t_duck"].engine == "duckdb"
+    assert silver["t_spark"].engine == "spark"
+    assert silver["t_default"].engine is None
+
+    bad_dir = tmp_path / "invalid"
+    _write_yaml(
+        bad_dir / "bronze" / "t_raw.yml",
+        {"table": "t_raw", "source": {"topic": "db.public.t_raw"}, "keys": ["id"], "columns": {"id": "string"}},
+    )
+    _write_yaml(
+        bad_dir / "silver" / "t_bad.yml",
+        {"table": "t_bad", "source": "t_raw", "engine": "polars", "keys": ["id"], "columns": {"id": {}}},
+    )
+    with pytest.raises(MetadataError) as exc:
+        load_metadata(bad_dir)
+    assert "engine must be one of" in str(exc.value)
+
+
+def test_resolve_engine_precedence(monkeypatch):
+    from common.config import resolve_engine
+
+    monkeypatch.delenv("PROCESSING_ENGINE", raising=False)
+    assert resolve_engine() == "spark"
+    assert resolve_engine(table_engine="duckdb") == "duckdb"
+    assert resolve_engine(cli_engine="spark", table_engine="duckdb") == "spark"
+
+    monkeypatch.setenv("PROCESSING_ENGINE", "duckdb")
+    assert resolve_engine() == "duckdb"
+    assert resolve_engine(table_engine="spark") == "spark"
+    assert resolve_engine(cli_engine="duckdb", table_engine="spark") == "duckdb"
+
+    with pytest.raises(ValueError, match="Invalid processing engine"):
+        resolve_engine(cli_engine="invalid")
