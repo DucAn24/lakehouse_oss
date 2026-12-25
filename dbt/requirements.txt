@@ -1,5 +1,6 @@
-# dbt for the gold layer (DuckDB + PyIceberg). Installed in its own venv in the airflow image
-# (dbt-core's pins clash with Airflow's constraints) and by tests/requirements.txt.
+# dbt for the gold layer (Spark or DuckDB + PyIceberg). Installed in its own venv in the airflow
+# image (dbt-core's pins clash with Airflow's constraints) and by tests/requirements.txt.
 dbt-core==1.12.5
 dbt-duckdb==1.12.0
+dbt-spark==1.11.1
 pyiceberg[pyarrow]==0.12.0

@@ -14,10 +14,13 @@ ENV PATH="${SPARK_HOME}/bin:${PATH}"
 # Copy Spark from the official image (same version as the spark-master/worker image)
 COPY --from=spark-base /opt/spark /opt/spark
 
-# dbt (gold layer) in its own venv: dbt-core's pins clash with Airflow's constraints
+# dbt (gold layer: dbt-spark + dbt-duckdb) in its own venv: dbt-core's pins clash with Airflow's constraints.
+# Expose /opt/spark's bundled pyspark + py4j via a .pth file so dbt-spark session mode matches SPARK_HOME 4.0.4.
 COPY dbt/requirements.txt /tmp/dbt-requirements.txt
 RUN python -m venv /opt/dbt-venv && \
     /opt/dbt-venv/bin/pip install --no-cache-dir -r /tmp/dbt-requirements.txt && \
+    printf "/opt/spark/python\n%s\n" "$(ls /opt/spark/python/lib/py4j-*-src.zip)" \
+      > "$(/opt/dbt-venv/bin/python -c 'import site; print(site.getsitepackages()[0])')/spark.pth" && \
     rm /tmp/dbt-requirements.txt
 
 # DuckDB + PyIceberg (optional low-cost silver/DQ engine) in its own venv

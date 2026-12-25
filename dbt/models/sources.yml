@@ -3,7 +3,8 @@ version: 2
 sources:
   - name: silver
     description: Cleaned domain Iceberg tables written by the Spark/DuckDB silver jobs (MERGE upserts, one snapshot per run).
-    database: "{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}"
+    # Omit `database`: dbt-duckdb inherits target.database (`lakehouse`), while dbt-spark forbids
+    # setting `database` on SparkRelation and resolves `silver.*` via `spark.sql.defaultCatalog=lakehouse`.
     schema: silver
     meta:
       plugin: iceberg

@@ -3,10 +3,11 @@ lakehouse_silver_to_gold
 ========================
 Standalone Gold DAG for the lakehouse.
 
-Builds the star schema (dimensions + facts) from the silver tables with dbt on DuckDB + PyIceberg
-(repo `dbt/`): `dbt build` runs every model in dependency order together with its data tests,
-writing Iceberg v2 snapshots straight into the Polaris catalog (Trino serves queries). They then
-pass the gold DQ gate, whose results feed the Grafana Pipeline Monitoring dashboard.
+Builds the star schema (dimensions + facts) from the silver tables with dbt on Spark (`dbt-spark`)
+or DuckDB + PyIceberg (`dbt-duckdb`) matching `PROCESSING_ENGINE` (repo `dbt/`): `dbt build` runs
+every model in dependency order together with its data tests, writing Iceberg v2 snapshots straight
+into the Polaris catalog (Trino serves queries). They then pass the gold DQ gate, whose results
+feed the Grafana Pipeline Monitoring dashboard.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ DEFAULT_ARGS = {
 
 with DAG(
     dag_id="lakehouse_silver_to_gold",
-    description="Silver → Gold star schema (dbt on DuckDB + PyIceberg) for Olist + Clickstream",
+    description="Silver → Gold star schema (dbt on Spark or DuckDB + PyIceberg) for Olist + Clickstream",
     schedule=None,
     start_date=datetime(2024, 1, 1),
     catchup=False,

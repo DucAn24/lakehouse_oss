@@ -12,9 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pyarrow as pa
 import pytest
 
+pa = pytest.importorskip("pyarrow", reason="pyarrow not installed")
 duckdb = pytest.importorskip("duckdb", reason="duckdb not installed")
 pytest.importorskip("pyiceberg", reason="pyiceberg not installed")
 pytest.importorskip("sqlglot", reason="sqlglot not installed")
@@ -594,6 +594,7 @@ def e2e_gold(e2e_lake, tmp_path_factory):
     ext_root.mkdir(parents=True, exist_ok=True)
 
     env_updates = {
+        "PROCESSING_ENGINE": "duckdb",
         "ICEBERG_CATALOG_TYPE": "sqlite",
         "ICEBERG_SQL_URI": f"sqlite:///{(base / 'catalog.db').as_posix()}",
         "ICEBERG_WAREHOUSE": (base / "warehouse").as_posix(),
@@ -606,6 +607,8 @@ def e2e_gold(e2e_lake, tmp_path_factory):
         res = dbtRunner().invoke(
             [
                 "build",
+                "--target",
+                "duckdb",
                 "--project-dir",
                 str(ROOT / "dbt"),
                 "--profiles-dir",
