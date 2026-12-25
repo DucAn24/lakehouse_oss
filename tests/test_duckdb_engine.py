@@ -324,6 +324,7 @@ def test_upsert_first_run_creates_iceberg_v2(duck_env):
     assert upsert_with_metrics_duckdb(con, catalog, _upsert_rel(con, [(1, "a", 1), (2, "b", 2)]), "silver", "duck_first_run", table, ["id"]) == 2
     tbl = catalog.load_table(iceberg_ident(table))
     assert tbl.metadata.format_version == 2
+    assert tbl.properties["read.parquet.vectorization.enabled"] == "false"
     assert len(snapshot_ids_duckdb(catalog, table)) == 1
     m = _last_metric(catalog, "duck_first_run")
     assert (m["write_mode"], m["rows_inserted"], m["rows_updated"], m["rows_deleted"]) == ("overwrite", 2, 0, 0)
@@ -639,7 +640,9 @@ def test_e2e_every_gold_table_is_written_and_iceberg_v2(e2e_gold):
     for table, ident in TABLES["gold"].items():
         arr = read_table_arrow(catalog, ident)
         assert arr.num_rows > 0, f"gold.{table} is empty"
-        assert catalog.load_table(iceberg_ident(ident)).metadata.format_version == 2
+        tbl = catalog.load_table(iceberg_ident(ident))
+        assert tbl.metadata.format_version == 2
+        assert tbl.properties["read.parquet.vectorization.enabled"] == "false"
 
 
 def test_e2e_dbt_records_metrics_for_every_gold_model(e2e_gold):

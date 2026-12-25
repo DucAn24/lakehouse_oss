@@ -62,6 +62,8 @@ SPARK_CONF = {
     "spark.sql.adaptive.skewJoin.enabled": "true",
     "spark.sql.adaptive.advisoryPartitionSizeInBytes": "64m",
     "spark.sql.iceberg.planning.preserve-data-grouping": "true",
+    # PyIceberg/PyArrow writes Parquet v2 RLE-encoded booleans unsupported by Iceberg's vectorized reader
+    "spark.sql.iceberg.vectorization.enabled": "false",
 }
 
 # ---------------------------------------------------------------------------

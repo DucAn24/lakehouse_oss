@@ -107,6 +107,8 @@ def create_spark_session(app_name: str) -> SparkSession:
         .config("spark.sql.adaptive.skewJoin.enabled", "true")
         .config("spark.sql.adaptive.advisoryPartitionSizeInBytes", "64m")
         .config("spark.sql.iceberg.planning.preserve-data-grouping", "true")
+        # PyIceberg/PyArrow writes Parquet v2 RLE-encoded booleans unsupported by Iceberg's vectorized reader
+        .config("spark.sql.iceberg.vectorization.enabled", "false")
     )
     for key, value in iceberg_catalog_conf().items():
         builder = builder.config(key, value)
