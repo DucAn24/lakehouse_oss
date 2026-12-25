@@ -14,7 +14,8 @@ Stage 2 – Bronze → Silver  (runs after the Bronze quality gate)
     using the generic ``jobs/silver/run_silver.py`` engine.
 
 Stage 3 – Silver → Gold  (runs after the Silver quality gate)
-    `dbt build` (repo `dbt/`) builds the dimension and fact tables on Trino and runs their tests.
+    `dbt build` (repo `dbt/`) builds the dimension and fact tables on DuckDB + PyIceberg and runs
+    their tests, writing Iceberg v2 snapshots to Polaris (Trino serves queries).
 
 Each Spark job is submitted to the standalone spark-master via
 SparkSubmitOperator. Airflow must be on the same Docker network
@@ -39,7 +40,7 @@ from alerting import notify_failure
 from bronze_tasks import build_bronze_ingestion_tasks
 from gold_tasks import dbt_build
 from silver_tasks import build_silver_tasks
-from spark_submit_defaults import OPS_JOBS, common_kwargs, dq_kwargs
+from spark_submit_defaults import OPS_JOBS, build_dq_task, common_kwargs
 
 # ---------------------------------------------------------------------------
 # Default task arguments
@@ -73,7 +74,7 @@ with DAG(
     with TaskGroup("bronze_ingestion") as bronze_group:
         ingestion_tasks = build_bronze_ingestion_tasks()
 
-        dq_bronze = SparkSubmitOperator(task_id="dq_bronze", **dq_kwargs("bronze"))
+        dq_bronze = build_dq_task("bronze")
 
         ingestion_tasks[-1] >> dq_bronze
 
@@ -83,17 +84,17 @@ with DAG(
     with TaskGroup("bronze_to_silver") as silver_group:
         silver_tasks = build_silver_tasks()
 
-        dq_silver = SparkSubmitOperator(task_id="dq_silver", **dq_kwargs("silver"))
+        dq_silver = build_dq_task("silver")
 
         silver_tasks[-1] >> dq_silver
 
     # =========================================================================
-    # Stage 3: Silver → Gold  (dbt on Trino, repo `dbt/`)
+    # Stage 3: Silver → Gold  (dbt on DuckDB + PyIceberg, repo `dbt/`)
     # =========================================================================
     with TaskGroup("silver_to_gold") as gold_group:
         dbt_build_gold = dbt_build()
 
-        dq_gold = SparkSubmitOperator(task_id="dq_gold", **dq_kwargs("gold"))
+        dq_gold = build_dq_task("gold")
 
         dbt_build_gold >> dq_gold
 

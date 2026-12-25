@@ -1,14 +1,21 @@
-# Connection to the stack's Trino; the env vars come from x-common-env in docker-compose.yml.
+# DuckDB + PyIceberg profile for Gold transformations; writes Iceberg v2 snapshots to the shared
+# Polaris catalog (`lakehouse`) so Trino serves gold tables immediately with no registration step.
 lakehouse:
   target: prod
   outputs:
     prod:
-      type: trino
-      method: none
-      http_scheme: http
-      host: "{{ env_var('TRINO_HOST', 'trino') }}"
-      port: "{{ env_var('TRINO_PORT', '8080') | int }}"
-      user: "{{ env_var('TRINO_USER', 'admin') }}"
-      database: "{{ env_var('TRINO_CATALOG', 'lakehouse') }}"
+      type: duckdb
+      path: ":memory:"
+      database: "{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}"
       schema: gold
-      threads: "{{ env_var('DBT_THREADS', '2') | int }}"
+      attach:
+        - path: ":memory:"
+          alias: "{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}"
+      threads: "{{ env_var('DBT_THREADS', '1') | int }}"
+      external_root: "{{ env_var('DBT_EXTERNAL_ROOT', '/tmp/dbt/external') }}"
+      settings:
+        TimeZone: "UTC"
+        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '512MB') }}"
+      plugins:
+        - module: common.dbt_iceberg_plugin
+          alias: iceberg

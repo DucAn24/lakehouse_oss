@@ -15,11 +15,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from airflow import DAG
-from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
 
 from alerting import notify_failure
 from bronze_tasks import build_bronze_ingestion_tasks
-from spark_submit_defaults import dq_kwargs
+from spark_submit_defaults import build_dq_task
 
 DEFAULT_ARGS = {
     "owner": "data-engineering",
@@ -43,6 +42,6 @@ with DAG(
 ) as dag:
     ingestion_tasks = build_bronze_ingestion_tasks()
 
-    dq_bronze = SparkSubmitOperator(task_id="dq_bronze", **dq_kwargs("bronze"))
+    dq_bronze = build_dq_task("bronze")
 
     ingestion_tasks[-1] >> dq_bronze

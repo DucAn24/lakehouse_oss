@@ -95,6 +95,40 @@ SPARK_ENV_VARS = {
 # ---------------------------------------------------------------------------
 SPARK_MASTER = os.environ.get("SPARK_MASTER_URL", "spark://spark-master:7077")
 
+# ---------------------------------------------------------------------------
+# DuckDB + PyIceberg venv (low-cost alternative to Spark for silver & DQ tasks)
+# ---------------------------------------------------------------------------
+DUCKDB_PYTHON = "/opt/duckdb-venv/bin/python"
+PROCESSING_ENGINES = ("spark", "duckdb")
+
+
+def processing_engine() -> str:
+    """Global processing engine from PROCESSING_ENGINE env (default: 'spark')."""
+    raw = os.environ.get("PROCESSING_ENGINE", "spark")
+    engine = raw.strip().lower()
+    if engine not in PROCESSING_ENGINES:
+        raise ValueError(f"Invalid PROCESSING_ENGINE {raw!r}; expected one of {list(PROCESSING_ENGINES)}")
+    return engine
+
+
+def duckdb_bash_env() -> dict[str, str]:
+    """Non-secret env vars for DuckDB BashOperator tasks.
+
+    Secrets (AWS_SECRET_ACCESS_KEY, POLARIS_CLIENT_SECRET) are inherited at runtime from the
+    Airflow container env via ``append_env=True``, keeping credentials out of DAG metadata.
+    """
+    return {
+        "PYTHONPATH": SPARK_APP_DIR,
+        "AWS_ACCESS_KEY_ID": os.environ.get("AWS_ACCESS_KEY_ID", "admin"),
+        "S3_ENDPOINT": os.environ.get("S3_ENDPOINT", "http://s3:8333"),
+        "AWS_REGION": os.environ.get("AWS_REGION", "us-east-1"),
+        "POLARIS_URI": os.environ.get("POLARIS_URI", "http://polaris:8181/api/catalog"),
+        "POLARIS_CLIENT_ID": os.environ.get("POLARIS_CLIENT_ID", "root"),
+        "ICEBERG_CATALOG": os.environ.get("ICEBERG_CATALOG", "lakehouse"),
+        "DUCKDB_MEMORY_LIMIT": os.environ.get("DUCKDB_MEMORY_LIMIT", "512MB"),
+        "DUCKDB_THREADS": os.environ.get("DUCKDB_THREADS", "2"),
+    }
+
 
 def common_kwargs(app_name: str, application: str, **extra) -> dict:
     """
@@ -130,3 +164,23 @@ def dq_kwargs(layer: str, source: str | None = None, **extra) -> dict:
         application_args=["--layer", layer] + (["--source", source] if source else []),
         **extra,
     )
+
+
+def build_dq_task(layer: str, source: str | None = None, task_id: str | None = None, **extra):
+    """Build a layer DQ gate task using the configured PROCESSING_ENGINE (spark | duckdb)."""
+    tid = task_id or f"dq_{layer}"
+    if processing_engine() == "duckdb":
+        from airflow.providers.standard.operators.bash import BashOperator
+
+        source_arg = f" --source {source}" if source else ""
+        return BashOperator(
+            task_id=tid,
+            bash_command=f"{DUCKDB_PYTHON} {OPS_JOBS}/data_quality.py --engine duckdb --layer {layer}{source_arg}",
+            env=duckdb_bash_env(),
+            append_env=True,
+            **extra,
+        )
+
+    from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+
+    return SparkSubmitOperator(task_id=tid, **dq_kwargs(layer, source=source, **extra))

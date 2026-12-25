@@ -3,10 +3,10 @@ lakehouse_silver_to_gold
 ========================
 Standalone Gold DAG for the lakehouse.
 
-Builds the star schema (dimensions + facts) from the silver tables with dbt on Trino
-(repo `dbt/`): `dbt build` runs every model in dependency order together with its data
-tests, writing Iceberg tables straight into the Polaris catalog. They then pass the gold
-DQ gate, whose results feed the Grafana Pipeline Monitoring dashboard.
+Builds the star schema (dimensions + facts) from the silver tables with dbt on DuckDB + PyIceberg
+(repo `dbt/`): `dbt build` runs every model in dependency order together with its data tests,
+writing Iceberg v2 snapshots straight into the Polaris catalog (Trino serves queries). They then
+pass the gold DQ gate, whose results feed the Grafana Pipeline Monitoring dashboard.
 """
 
 from __future__ import annotations
@@ -14,11 +14,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from airflow import DAG
-from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
 
 from alerting import notify_failure
 from gold_tasks import dbt_build
-from spark_submit_defaults import dq_kwargs
+from spark_submit_defaults import build_dq_task
 
 DEFAULT_ARGS = {
     "owner": "data-engineering",
@@ -31,7 +30,7 @@ DEFAULT_ARGS = {
 
 with DAG(
     dag_id="lakehouse_silver_to_gold",
-    description="Silver → Gold star schema (dbt on Trino) for Olist + Clickstream",
+    description="Silver → Gold star schema (dbt on DuckDB + PyIceberg) for Olist + Clickstream",
     schedule=None,
     start_date=datetime(2024, 1, 1),
     catchup=False,
@@ -42,6 +41,6 @@ with DAG(
 ) as dag:
     dbt_build_gold = dbt_build()
 
-    dq_gold = SparkSubmitOperator(task_id="dq_gold", **dq_kwargs("gold"))
+    dq_gold = build_dq_task("gold")
 
     dbt_build_gold >> dq_gold

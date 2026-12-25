@@ -19,6 +19,12 @@ COPY dbt/requirements.txt /tmp/dbt-requirements.txt
 RUN python -m venv /opt/dbt-venv && \
     /opt/dbt-venv/bin/pip install --no-cache-dir -r /tmp/dbt-requirements.txt && \
     rm /tmp/dbt-requirements.txt
+
+# DuckDB + PyIceberg (optional low-cost silver/DQ engine) in its own venv
+COPY spark/requirements-duckdb.txt /tmp/duckdb-requirements.txt
+RUN python -m venv /opt/duckdb-venv && \
+    /opt/duckdb-venv/bin/pip install --no-cache-dir -r /tmp/duckdb-requirements.txt && \
+    rm /tmp/duckdb-requirements.txt
 USER airflow
 RUN pip install --no-cache-dir apache-airflow-providers-apache-spark
 

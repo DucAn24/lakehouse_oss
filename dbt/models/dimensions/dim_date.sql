@@ -17,40 +17,42 @@ with fact_dates as (
 
 years as (
     -- 2016-2020 until any fact has a date
-    select year_number
+    select unnest(generate_series(cast(first_year as bigint), cast(last_year as bigint))) as year_number
     from (
         select
             coalesce(min(year(ts)), 2016) as first_year,
             coalesce(max(year(ts)), 2020) as last_year
         from fact_dates
     )
-    cross join unnest(sequence(first_year, last_year)) as t (year_number)
 ),
 
 days as (
-    -- one sequence per year keeps each under Trino's 10,000-element sequence limit
-    select full_date
+    select
+        cast(
+            unnest(
+                generate_series(
+                    make_date(cast(year_number as integer), 1, 1),
+                    make_date(cast(year_number as integer), 12, 31),
+                    interval 1 day
+                )
+            ) as date
+        ) as full_date
     from years
-    cross join unnest(sequence(
-        date_add('year', year_number - 1970, date '1970-01-01'),
-        date_add('day', -1, date_add('year', year_number - 1969, date '1970-01-01')),
-        interval '1' day
-    )) as t (full_date)
 )
 
 select
     {{ date_key('full_date') }} as date_sk,
     full_date,
     cast(day(full_date) as integer) as day_of_month,
-    cast(day_of_week(full_date) % 7 + 1 as integer) as day_of_week,  -- 1 = Sunday ... 7 = Saturday
-    date_format(full_date, '%W') as day_name,
-    cast(week_of_year(full_date) as integer) as week_of_year,  -- ISO week
+    cast(isodow(full_date) % 7 + 1 as integer) as day_of_week,  -- 1 = Sunday ... 7 = Saturday
+    strftime(full_date, '%A') as day_name,
+    cast(weekofyear(full_date) as integer) as week_of_year,  -- ISO week
     cast(month(full_date) as integer) as month_number,
-    date_format(full_date, '%M') as month_name,
+    strftime(full_date, '%B') as month_name,
     cast(quarter(full_date) as integer) as quarter,
     cast(year(full_date) as integer) as year,
-    day_of_week(full_date) in (6, 7) as is_weekend,
-    date_format(full_date, '%Y-%m') as year_month,
+    isodow(full_date) in (6, 7) as is_weekend,
+    strftime(full_date, '%Y-%m') as year_month,
     cast(year(full_date) as varchar) || '-Q' || cast(quarter(full_date) as varchar) as year_quarter,
     current_timestamp as etl_loaded_at
 from days

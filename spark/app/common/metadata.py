@@ -30,6 +30,8 @@ import yaml
 
 METADATA_DIR = Path(os.environ.get("LAKEHOUSE_METADATA_DIR") or Path(__file__).resolve().parents[1] / "metadata")
 
+PROCESSING_ENGINES = ("spark", "duckdb")
+
 # Named column transforms usable in `transform:` (implemented as ColumnTransform in common.transforms).
 TRANSFORM_NAMES = frozenset(
     {
@@ -105,6 +107,7 @@ _SILVER_FIELDS = {
     "description",
     "domain",
     "enabled",
+    "engine",
     "source",
     "keys",
     "columns",
@@ -235,6 +238,7 @@ class SilverTable:
     domain: str = ""
     description: str = ""
     enabled: bool = True
+    engine: str | None = None
     path: Path | None = None
 
     @property
@@ -679,6 +683,11 @@ def _load_silver(directory: Path, reference_dir: Path, bronze: dict[str, BronzeT
         where = _check_common(data, path, _SILVER_FIELDS, problems)
         enabled = data.get("enabled", True) is not False
 
+        raw_engine = data.get("engine")
+        if raw_engine is not None and (not isinstance(raw_engine, str) or raw_engine not in PROCESSING_ENGINES):
+            problems.add(where, f"engine must be one of {list(PROCESSING_ENGINES)}, got {raw_engine!r}")
+        engine = raw_engine if isinstance(raw_engine, str) and raw_engine in PROCESSING_ENGINES else None
+
         source = data.get("source")
         if not isinstance(source, str) or source not in bronze:
             problems.add(where, f"source {source!r} is not an enabled bronze table")
@@ -737,6 +746,7 @@ def _load_silver(directory: Path, reference_dir: Path, bronze: dict[str, BronzeT
             domain=str(data.get("domain", "")),
             description=str(data.get("description", "")).strip(),
             enabled=enabled,
+            engine=engine,
             path=path,
         )
     return tables
