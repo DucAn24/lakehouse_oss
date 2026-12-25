@@ -182,7 +182,10 @@ def upsert_with_metrics_duckdb(
                     WHERE s._in_src IS NOT NULL
                 """)
                 merged_arrow = align_arrow_to_table(_relation_to_arrow(merged_rel), target_arrow_schema)
-                tbl.overwrite(merged_arrow)
+                with tbl.transaction() as tx:
+                    if tbl.properties.get("read.parquet.vectorization.enabled") != "false":
+                        tx.set_properties({"read.parquet.vectorization.enabled": "false"})
+                    tx.overwrite(merged_arrow)
                 row_count = merged_arrow.num_rows
         else:
             mode = "overwrite"

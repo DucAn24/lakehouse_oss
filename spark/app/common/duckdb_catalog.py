@@ -39,10 +39,14 @@ from common.config import CATALOG, S3_ACCESS_KEY, S3_ENDPOINT, S3_REGION, S3_SEC
 
 logger = logging.getLogger(__name__)
 
-# Iceberg spec v2: readable and writable by every engine in the stack (Spark, Trino, PyIceberg, DuckDB)
+# Iceberg spec v2: readable and writable by every engine in the stack (Spark, Trino, PyIceberg, DuckDB).
+# PyIceberg/PyArrow writes Parquet v2 boolean columns with RLE encoding, which Spark's Iceberg
+# vectorized Parquet reader rejects; disabling vectorization on PyIceberg-written tables keeps
+# cross-engine reads (Spark, Trino, DuckDB) working seamlessly.
 TABLE_PROPERTIES: dict[str, str] = {
     "format-version": "2",
     "write.parquet.compression-codec": "zstd",
+    "read.parquet.vectorization.enabled": "false",
 }
 
 _WIN_FILE_URI = re.compile(r"^file:///([A-Za-z]:/.*)$")
@@ -317,7 +321,10 @@ def create_or_replace_duckdb(
 
     if existing_sig == new_sig:
         aligned = align_arrow_to_table(norm, existing_arrow)
-        tbl.overwrite(aligned)
+        with tbl.transaction() as tx:
+            if tbl.properties.get("read.parquet.vectorization.enabled") != "false":
+                tx.set_properties({"read.parquet.vectorization.enabled": "false"})
+            tx.overwrite(aligned)
         return
 
     existing_map = dict(existing_sig)
@@ -327,6 +334,8 @@ def create_or_replace_duckdb(
     added = [name for name in new_map if name not in existing_map]
 
     with tbl.transaction() as tx:
+        if tbl.properties.get("read.parquet.vectorization.enabled") != "false":
+            tx.set_properties({"read.parquet.vectorization.enabled": "false"})
         if removed or retyped:
             with tx.update_schema(allow_incompatible_changes=True) as us:
                 for col_name in removed + retyped:
@@ -364,7 +373,10 @@ def append_rows_duckdb(catalog: Catalog, arrow_table: pa.Table, table: str) -> N
             us.union_by_name(norm.schema)
         tbl = catalog.load_table(ident)
     aligned = align_arrow_to_table(norm, tbl.schema().as_arrow())
-    tbl.append(aligned)
+    with tbl.transaction() as tx:
+        if tbl.properties.get("read.parquet.vectorization.enabled") != "false":
+            tx.set_properties({"read.parquet.vectorization.enabled": "false"})
+        tx.append(aligned)
 
 
 def _table_properties(catalog: Catalog, table: str) -> dict[str, Any]:
