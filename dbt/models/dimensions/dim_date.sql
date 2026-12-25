@@ -31,17 +31,18 @@ years as (
 ),
 
 days as (
+    {% if target.type == 'spark' %}
+    select
+        explode(
+            sequence(
+                make_date(cast(year_number as integer), 1, 1),
+                make_date(cast(year_number as integer), 12, 31),
+                interval 1 day
+            )
+        ) as full_date
+    {% else %}
     select
         cast(
-            {% if target.type == 'spark' %}
-            explode(
-                sequence(
-                    make_date(cast(year_number as integer), 1, 1),
-                    make_date(cast(year_number as integer), 12, 31),
-                    interval 1 day
-                )
-            )
-            {% else %}
             unnest(
                 generate_series(
                     make_date(cast(year_number as integer), 1, 1),
@@ -49,9 +50,9 @@ days as (
                     interval 1 day
                 )
             )
-            {% endif %}
             as date
         ) as full_date
+    {% endif %}
     from years
 )
 
