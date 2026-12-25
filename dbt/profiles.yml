@@ -1,9 +1,55 @@
-# DuckDB + PyIceberg profile for Gold transformations; writes Iceberg v2 snapshots to the shared
-# Polaris catalog (`lakehouse`) so Trino serves gold tables immediately with no registration step.
+# Dual-engine dbt profile for Gold transformations (`PROCESSING_ENGINE`: spark | duckdb).
+# Both targets read Silver from and commit Gold Iceberg v2 snapshots to the shared Polaris catalog
+# (`lakehouse`), so Trino, Spark, and PyIceberg serve gold tables immediately with zero registration.
 lakehouse:
-  target: prod
+  target: "{{ env_var('PROCESSING_ENGINE', 'spark') }}"
   outputs:
-    prod:
+    spark:
+      type: spark
+      method: session
+      host: "{{ env_var('SPARK_MASTER_URL', 'local[*]') }}"
+      schema: gold
+      threads: "{{ env_var('DBT_THREADS', '1') | int }}"
+      server_side_parameters:
+        spark.sql.catalogImplementation: "in-memory"
+        spark.sql.warehouse.dir: "{{ env_var('DBT_SPARK_WAREHOUSE', '/tmp/dbt/spark-warehouse') }}"
+        spark.sql.extensions: "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
+        spark.sql.defaultCatalog: "{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}": "org.apache.iceberg.spark.SparkCatalog"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.cache-enabled": "false"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.type": "{{ env_var('ICEBERG_CATALOG_TYPE', 'rest') }}"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.warehouse": "{{ env_var('ICEBERG_WAREHOUSE', '') if env_var('ICEBERG_CATALOG_TYPE', 'rest') == 'hadoop' else env_var('ICEBERG_CATALOG', 'lakehouse') }}"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.uri": "{{ env_var('POLARIS_URI', 'http://polaris:8181/api/catalog') }}"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.credential": "{{ env_var('POLARIS_CLIENT_ID', 'root') ~ ':' ~ env_var('POLARIS_CLIENT_SECRET', '') }}"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.scope": "PRINCIPAL_ROLE:ALL"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.token-refresh-enabled": "true"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.io-impl": "{{ 'org.apache.iceberg.hadoop.HadoopFileIO' if env_var('ICEBERG_CATALOG_TYPE', 'rest') == 'hadoop' else 'org.apache.iceberg.aws.s3.S3FileIO' }}"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.s3.endpoint": "{{ env_var('S3_ENDPOINT', 'http://s3:8333') }}"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.s3.path-style-access": "true"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.s3.access-key-id": "{{ env_var('AWS_ACCESS_KEY_ID', 'admin') }}"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.s3.secret-access-key": "{{ env_var('AWS_SECRET_ACCESS_KEY', '') }}"
+        "spark.sql.catalog.{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}.client.region": "{{ env_var('AWS_REGION', 'us-east-1') }}"
+        spark.hadoop.fs.s3a.access.key: "{{ env_var('AWS_ACCESS_KEY_ID', 'admin') }}"
+        spark.hadoop.fs.s3a.secret.key: "{{ env_var('AWS_SECRET_ACCESS_KEY', '') }}"
+        spark.hadoop.fs.s3a.endpoint: "{{ env_var('S3_ENDPOINT', 'http://s3:8333') }}"
+        spark.hadoop.fs.s3a.path.style.access: "true"
+        spark.hadoop.fs.s3a.impl: "org.apache.hadoop.fs.s3a.S3AFileSystem"
+        spark.hadoop.fs.s3a.connection.ssl.enabled: "false"
+        spark.hadoop.fs.s3a.endpoint.region: "{{ env_var('AWS_REGION', 'us-east-1') }}"
+        spark.hadoop.fs.s3.impl: "org.apache.hadoop.fs.s3a.S3AFileSystem"
+        spark.sql.parquet.datetimeRebaseModeInWrite: "CORRECTED"
+        spark.sql.parquet.int96RebaseModeInWrite: "CORRECTED"
+        spark.sql.ansi.enabled: "false"
+        spark.sql.session.timeZone: "UTC"
+        spark.sql.shuffle.partitions: "{{ env_var('SPARK_SHUFFLE_PARTITIONS', '8') }}"
+        spark.sql.adaptive.enabled: "true"
+        spark.sql.adaptive.coalescePartitions.enabled: "true"
+        spark.sql.adaptive.skewJoin.enabled: "true"
+        spark.sql.adaptive.advisoryPartitionSizeInBytes: "64m"
+        spark.sql.iceberg.planning.preserve-data-grouping: "true"
+        spark.sql.iceberg.vectorization.enabled: "false"
+
+    duckdb:
       type: duckdb
       path: ":memory:"
       database: "{{ env_var('ICEBERG_CATALOG', 'lakehouse') }}"

@@ -1,6 +1,6 @@
-# Gold layer: Kimball star schema built from silver Iceberg tables with dbt on DuckDB + PyIceberg
-# (Trino serves queries over the same Polaris Iceberg catalog).
-#   dbt build --project-dir dbt --profiles-dir dbt     (models + their tests, in DAG order)
+# Gold layer: Kimball star schema built from silver Iceberg tables with dbt on Spark or DuckDB + PyIceberg
+# (controlled by PROCESSING_ENGINE=spark|duckdb or `--target spark|duckdb`; Trino serves queries over Polaris).
+#   dbt build --project-dir dbt --profiles-dir dbt --target spark|duckdb   (models + tests, in DAG order)
 name: lakehouse
 version: "1.0.0"
 profile: lakehouse
@@ -15,7 +15,11 @@ flags:
 
 models:
   lakehouse:
-    +materialized: external
+    +materialized: "{{ 'table' if target.type == 'spark' else 'external' }}"
+    +file_format: iceberg
+    +tblproperties:
+      format-version: "2"
+      write.parquet.compression-codec: zstd
     +format: parquet
     +plugin: iceberg
 

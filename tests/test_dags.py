@@ -67,13 +67,18 @@ def test_every_silver_table_has_a_task(bag):
 
 @pytest.mark.parametrize("dag_id", ["lakehouse_etl_pipeline", "lakehouse_silver_to_gold"])
 def test_gold_is_built_by_dbt_before_dq(bag, dag_id):
-    from gold_tasks import DBT_PROJECT_DIR
+    from gold_tasks import DBT_PROJECT_DIR, dbt_build
 
     (build,) = [t for t in bag.dags[dag_id].tasks if t.task_id.endswith("dbt_build")]
     assert f"--project-dir {DBT_PROJECT_DIR}" in build.bash_command
     assert (ROOT / "dbt" / "dbt_project.yml").is_file()
     downstream = {t.task_id.rsplit(".", 1)[-1] for t in build.get_flat_relatives(upstream=False)}
     assert "dq_gold" in downstream
+
+    spark_task = dbt_build(task_id="dbt_spark_check", engine="spark")
+    duckdb_task = dbt_build(task_id="dbt_duckdb_check", engine="duckdb")
+    assert "--target spark" in spark_task.bash_command
+    assert "--target duckdb" in duckdb_task.bash_command
 
 
 def test_no_catalog_registration_tasks(bag):

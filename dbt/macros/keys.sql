@@ -1,10 +1,18 @@
 {% macro hash_key(columns) -%}
-    {#- Stable non-negative 63-bit BIGINT surrogate key via DuckDB hash(); -1 stays reserved for UNKNOWN. -#}
-    cast(hash(
+    {#- Deterministic non-negative 60-bit BIGINT surrogate key (first 15 hex chars of MD5)
+        identical across Spark and DuckDB; -1 stays reserved for UNKNOWN. -#}
+    {%- set concat_expr -%}
+        concat(
         {%- for column in columns %}
-        coalesce(cast({{ column }} as varchar), '<null>'){% if not loop.last %} || '|' ||{% endif %}
+            coalesce(cast({{ column }} as {{ dbt.type_string() }}), '<null>'){% if not loop.last %}, '|', {% endif %}
         {%- endfor %}
-    ) >> 1 as bigint)
+        )
+    {%- endset -%}
+    {%- if target.type == 'spark' -%}
+    cast(conv(substr(md5({{ concat_expr }}), 1, 15), 16, 10) as bigint)
+    {%- else -%}
+    cast(concat('0x', substr(md5({{ concat_expr }}), 1, 15)) as bigint)
+    {%- endif -%}
 {%- endmacro %}
 
 

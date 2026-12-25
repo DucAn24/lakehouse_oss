@@ -50,14 +50,14 @@ Docker Compose lakehouse: Postgres CDC (Debezium/Kafka) and Olist/clickstream da
 
 **New bronze/silver table**: add `spark/app/metadata/bronze/<table>.yml` and/or `spark/app/metadata/silver/<table>.yml` (with keys, columns, filters, optional `lookup:`/`custom_transform:`, derived columns, and `quality.rules`); add a bronze fixture to `tests/bronze_fixtures.py`. Registry, DQ, Airflow tasks, and catalog-api lineage update automatically.
 
-## Gold (dbt on Trino, `dbt/`)
+## Gold (dbt on Spark or DuckDB + PyIceberg, `dbt/`)
 
-dbt-trino, pins in `dbt/requirements.txt`, installed in a separate venv `/opt/dbt-venv` in the airflow image.
+Dual-engine dbt (`dbt-spark` + `dbt-duckdb` + `pyiceberg[pyarrow]`), pins in `dbt/requirements.txt`, installed in `/opt/dbt-venv` in the airflow image (with `/opt/spark/python` linked via `spark.pth`). Selected by `PROCESSING_ENGINE=spark|duckdb` (optional `GOLD_PROCESSING_ENGINE` override) or `--target spark|duckdb`.
 
-- `models/{dimensions,facts}/<table>.sql`, file name = gold table name; sources = `lakehouse.silver.*` (`models/sources.yml`). Tests + docs in `_dimensions.yml` / `_facts.yml`; custom generic tests in `tests/generic/` (`unknown_member_ratio` = the 5 % unknown-FK tolerance).
-- Every model starts with `{{ config(properties=gold_properties()) }}` (Iceberg `format_version = 2`; Polaris places the table under `s3://lakehouse/gold/`). `on_table_exists: replace` → `CREATE OR REPLACE TABLE`, a new Iceberg snapshot of the same table. Spark then reads gold from the same catalog (gold DQ gate, maintenance).
-- Surrogate keys: `hash_key([...])` (xxhash64 of the natural key, stable across rebuilds); each dimension has an UNKNOWN member `-1`, facts `coalesce(..., -1)`. Date keys: `date_key(ts)` → yyyyMMdd.
-- DAG: `dbt_build` (`airflow/dags/gold_tasks.py`, `dbt build` = models + tests) → `dq_gold` (→ `maintain_iceberg_tables` in the full pipeline). The `on-run-end` hook `record_run_metrics` writes each model run to `monitoring.pipeline_metrics`.
+- `models/{dimensions,facts}/<table>.sql`, file name = gold table name; sources = `silver.*` (`models/sources.yml`, resolved in `lakehouse` via `target.database` on DuckDB and `spark.sql.defaultCatalog` on Spark). Tests + docs in `_dimensions.yml` / `_facts.yml`; custom generic tests in `tests/generic/` (`unknown_member_ratio` = the 5 % unknown-FK tolerance).
+- Every model starts with `{{ config(properties=gold_properties()) }}` (Iceberg `format-version = 2`, `zstd`; Polaris places the table under `s3://lakehouse/gold/`). `dbt-spark` materializes as `table` (`USING iceberg`, `CREATE OR REPLACE TABLE`); `dbt-duckdb` materializes as `external` via `common.dbt_iceberg_plugin`. Trino and Spark read gold directly from the shared catalog.
+- Surrogate keys: `hash_key([...])` (first 15 hex chars of MD5 → deterministic non-negative 60-bit BIGINT, identical across Spark and DuckDB); each dimension has an UNKNOWN member `-1`, facts `coalesce(..., -1)`. Date keys: `date_key(ts)` → yyyyMMdd.
+- DAG: `dbt_build` (`airflow/dags/gold_tasks.py`, `dbt build --target <spark|duckdb>` = models + tests) → `dq_gold` (→ `maintain_iceberg_tables` in the full pipeline). The `on-run-end` hook `record_run_metrics` writes each model run to `monitoring.pipeline_metrics`.
 
 **New gold table**: add the model (+ tests in the yml); add it to `common/tables.py` and the rules in `get_gold_checks()` (`scripts/check_spark_layout.py` compares models vs registry).
 

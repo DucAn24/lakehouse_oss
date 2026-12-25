@@ -88,11 +88,69 @@ def test_generic_bronze_and_silver_runners_have_entrypoints():
 
 
 def test_every_gold_table_is_a_dbt_model_in_the_catalog():
-    """Each gold table is a dbt model of the same name, built in <catalog>.gold with the shared properties."""
+    """Each gold table is a dbt model of the same name, built in <catalog>.gold with spark & duckdb targets."""
     models = {p.stem: p for p in (DBT / "models").rglob("*.sql")}
     assert set(models) == set(TABLES["gold"])
     for table in TABLES["gold"]:
         assert "properties=gold_properties()" in models[table].read_text(encoding="utf-8"), table
-    profile = yaml.safe_load((DBT / "profiles.yml").read_text(encoding="utf-8"))["lakehouse"]["outputs"]["prod"]
-    assert "'lakehouse'" in profile["database"] and profile["schema"] == "gold"
+    lakehouse_profile = yaml.safe_load((DBT / "profiles.yml").read_text(encoding="utf-8"))["lakehouse"]
+    assert "PROCESSING_ENGINE" in lakehouse_profile["target"]
+    outputs = lakehouse_profile["outputs"]
+    assert set(outputs) >= {"spark", "duckdb"}
+    assert outputs["duckdb"]["type"] == "duckdb"
+    assert "'lakehouse'" in outputs["duckdb"]["database"] and outputs["duckdb"]["schema"] == "gold"
+    assert outputs["spark"]["type"] == "spark" and outputs["spark"]["schema"] == "gold"
+    assert "'lakehouse'" in outputs["spark"]["server_side_parameters"]["spark.sql.defaultCatalog"]
     assert '"format_version": "2"' in (DBT / "macros" / "keys.sql").read_text(encoding="utf-8")
+
+
+def test_gold_engine_resolution(monkeypatch):
+    """Gold dbt target follows PROCESSING_ENGINE with optional GOLD_PROCESSING_ENGINE override."""
+    import pytest
+    from spark_submit_defaults import PROCESSING_ENGINES, processing_engine
+
+    monkeypatch.delenv("PROCESSING_ENGINE", raising=False)
+    monkeypatch.delenv("GOLD_PROCESSING_ENGINE", raising=False)
+    assert processing_engine() == "spark"
+    assert set(PROCESSING_ENGINES) == {"spark", "duckdb"}
+
+    monkeypatch.setenv("PROCESSING_ENGINE", "duckdb")
+    assert processing_engine() == "duckdb"
+
+    monkeypatch.setenv("PROCESSING_ENGINE", "invalid")
+    with pytest.raises(ValueError, match="PROCESSING_ENGINE"):
+        processing_engine()
+
+
+def test_dbt_compiles_for_both_spark_and_duckdb_targets(tmp_path):
+    """All 14 Gold models and 88 data tests compile cleanly for both `spark` and `duckdb` targets."""
+    import pytest
+
+    pytest.importorskip("dbt.cli.main", reason="dbt-core not installed")
+    pytest.importorskip("dbt.adapters.spark", reason="dbt-spark not installed")
+    pytest.importorskip("dbt.adapters.duckdb", reason="dbt-duckdb not installed")
+    from dbt.cli.main import dbtRunner
+
+    for target in ("spark", "duckdb"):
+        target_dir = tmp_path / f"target_{target}"
+        log_dir = tmp_path / f"logs_{target}"
+        args = [
+            "compile",
+            "--target",
+            target,
+            "--no-populate-cache",
+            "--project-dir",
+            str(DBT),
+            "--profiles-dir",
+            str(DBT),
+            "--target-path",
+            str(target_dir),
+            "--log-path",
+            str(log_dir),
+        ]
+        res = dbtRunner().invoke(args)
+        assert res.success, f"dbt compile --target {target} failed: {res.exception}"
+        compiled_sqls = list((target_dir / "compiled" / "lakehouse" / "models").rglob("*.sql"))
+        compiled_models = {p.stem for p in compiled_sqls if p.parent.suffix != ".yml"}
+        assert compiled_models == set(TABLES["gold"]), target
+        assert len(compiled_sqls) > len(compiled_models), f"{target}: expected compiled data tests too"

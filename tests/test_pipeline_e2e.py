@@ -11,6 +11,9 @@ Tests share one pipeline run (module-scoped fixtures) and are ordered by layer.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 from pyspark.sql.functions import col
 
@@ -21,6 +24,8 @@ from common.metadata import SILVER_METADATA_COLUMNS
 from common.quality import CHECKS, run_quality_checks
 from common.tables import METRICS_TABLE, SILVER_KEYS, TABLES, table_id
 from common.writers import snapshot_ids
+
+DBT_PROJECT = Path(__file__).resolve().parents[1] / "dbt"
 
 
 def _seed_bronze(spark):
@@ -47,13 +52,56 @@ def lake(spark):
 
 
 @pytest.fixture(scope="module")
-def gold(spark, lake, trino_lake, tmp_path_factory):
-    """`dbt build` of the gold models on Trino over the silver tables, then the gold DQ gate.
+def gold(spark, lake, iceberg_lake, tmp_path_factory):
+    """`dbt build --target spark` of the gold models over the silver tables, then the Spark gold DQ gate.
 
-    Mirrors the DAG: Trino sees the silver tables and monitoring.pipeline_metrics Spark wrote, through
-    the shared Polaris catalog. Returns the same reader as `lake`.
+    Runs on the active SparkSession against Polaris (with Docker) or the local Hadoop Iceberg
+    catalog (without Docker), proving full Bronze -> Silver -> Gold -> DQ E2E on Spark.
     """
-    trino_lake.dbt_build(tmp_path_factory.mktemp("dbt"))
+    pytest.importorskip("dbt.adapters.spark", reason="dbt-spark not installed")
+    work_dir = tmp_path_factory.mktemp("dbt_spark")
+    if iceberg_lake is not None:
+        iceberg_lake.dbt_build(work_dir, target="spark")
+    else:
+        from dbt.cli.main import dbtRunner
+
+        env_updates = {
+            "PROCESSING_ENGINE": "spark",
+            "DBT_SPARK_WAREHOUSE": (work_dir / "spark-warehouse").as_posix(),
+            "DBT_THREADS": "1",
+        }
+        saved = {k: os.environ.get(k) for k in env_updates}
+        os.environ.update(env_updates)
+        try:
+            run = dbtRunner().invoke(
+                [
+                    "build",
+                    "--target",
+                    "spark",
+                    "--project-dir",
+                    str(DBT_PROJECT),
+                    "--profiles-dir",
+                    str(DBT_PROJECT),
+                    "--target-path",
+                    str(work_dir / "target"),
+                    "--log-path",
+                    str(work_dir / "logs"),
+                ]
+            )
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        if not run.success:
+            failed = [
+                f"{r.node.unique_id}: {r.status} {r.message}"
+                for r in (run.result or [])
+                if str(r.status) not in ("success", "pass")
+            ]
+            raise AssertionError(f"dbt-spark build failed: {run.exception or ''}\n" + "\n".join(failed))
+
     assert run_quality_checks(spark, "gold", CHECKS["gold"]()), "gold quality gate failed"
     return lake
 
@@ -123,6 +171,14 @@ def test_silver_tables_are_iceberg_v2_and_keys_match_dq(spark, lake):
         assert SILVER_KEYS[table] == checks[table]["primary_keys"], table
         props = {r.key: r.value for r in spark.sql(f"SHOW TBLPROPERTIES {ident}").collect()}
         assert props["format-version"] == "2", table
+        assert snapshot_ids(spark, ident), table
+
+
+def test_gold_tables_are_iceberg_v2(spark, gold):
+    for table, ident in TABLES["gold"].items():
+        props = {r.key: r.value for r in spark.sql(f"SHOW TBLPROPERTIES {ident}").collect()}
+        assert props["format-version"] == "2", table
+        assert props.get("write.parquet.compression-codec") == "zstd", table
         assert snapshot_ids(spark, ident), table
 
 

@@ -163,13 +163,15 @@ class IcebergLake:
     def execute(self, sql: str) -> list[list]:
         return trino_execute(sql, self.url)
 
-    def dbt_build(self, work_dir: Path) -> None:
-        """`dbt build` the gold project via DuckDB + PyIceberg against this Polaris catalog; raises with failed nodes."""
+    def dbt_build(self, work_dir: Path, target: str = "spark") -> None:
+        """`dbt build` the gold project (`spark` or `duckdb` target) against this Polaris catalog."""
         from dbt.cli.main import dbtRunner
 
         env_updates = {
             **self.spark_env(),
+            "PROCESSING_ENGINE": target,
             "DBT_EXTERNAL_ROOT": str(work_dir / "external"),
+            "DBT_SPARK_WAREHOUSE": str(work_dir / "spark-warehouse"),
         }
         saved = {key: os.environ.get(key) for key in env_updates}
         os.environ.update(env_updates)
@@ -177,6 +179,7 @@ class IcebergLake:
             run = dbtRunner().invoke(
                 [
                     "build",
+                    "--target", target,
                     "--project-dir", str(DBT_PROJECT),
                     "--profiles-dir", str(DBT_PROJECT),
                     "--target-path", str(work_dir / "target"),
